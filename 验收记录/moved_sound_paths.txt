@@ -1,0 +1,11 @@
+=== MOVED DIR / INVALID OLD SOUND PATHS ===
+source=E:\Gj\codmyx\音效助手多人精简版_便携版
+new_dir=E:\DSHgkq\redx-yolo\moved_sound_test_app
+config_sound_prefix=Z:\旧电脑\不存在的路径\音效库
+PATH=C:\Windows\System32;C:\Windows
+alive_after_9s=True
+03:22:48.748 击杀音效路径已解析到内置音效库：E:\DSHgkq\redx-yolo\moved_sound_test_app\音效库\COD_黑色行动6\01_普通击杀\killsound_BO6_headshot3.wav
+03:22:48.749 爆头音效路径已解析到内置音效库：E:\DSHgkq\redx-yolo\moved_sound_test_app\音效库\COD_黑色行动6\02_爆头击杀\killsound_BO6_headshot2.wav
+03:22:48.840 击杀音效：E:\DSHgkq\redx-yolo\moved_sound_test_app\音效库\COD_黑色行动6\01_普通击杀\killsound_BO6_headshot3.wav  音量=30%
+03:22:48.840 爆头音效：E:\DSHgkq\redx-yolo\moved_sound_test_app\音效库\COD_黑色行动6\02_爆头击杀\killsound_BO6_headshot2.wav  音量=33%
+03:22:51.160 YOLO 模型加载成功：E:\DSHgkq\redx-yolo\moved_sound_test_app\models\crosshair.onnx  后端=CUDAExecutionProvider 输入=images 输出=output0 输出形状=1x6x8400（class=0 普通 / class=1 爆头）  预热=1410.9ms

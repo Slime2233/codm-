@@ -1,0 +1,23 @@
+04:23:14.881 YOLO 初始化中：模型=E:\DSHgkq\redx-yolo\yolo-app\models\crosshair.onnx  设备=auto  阈值=0.70  输入=640  窗口=2/3  冷却=150ms  再武装=120ms  队列=2
+04:23:14.883 检测线程已启动：6ms/次（一帧只抓一次屏，红叉与击杀栏共用）
+04:23:14.886 ==== CODM 击杀音效助手（M HUB 风格版）启动 ====
+04:23:14.886 击杀音效：E:\Gj\codmyx\音效助手多人精简版\音效库\COD_黑色行动6\01_普通击杀\killsound_BO6_headshot3.wav  音量=30%
+04:23:14.886 爆头音效：E:\Gj\codmyx\音效助手多人精简版\音效库\COD_黑色行动6\02_爆头击杀\killsound_BO6_headshot2.wav  音量=33%
+04:23:14.886 音效方案：默认方案（共 1 个）
+04:23:14.887 识别引擎配置：yolo（当前生效 yolo(初始化中)）  模型=E:\DSHgkq\redx-yolo\yolo-app\models\crosshair.onnx
+04:23:14.887 YOLO 配置：设备=auto（auto=先CUDA后CPU）  置信度阈值=0.70  输入尺寸=640x640  窗口=2/3  冷却=150ms  再次武装=120ms  队列容量=2
+04:23:14.887 YOLO ROI：参考 偏移=(0,0) 尺寸=480×480（2560×1440 基准）→ 实际框=(780,360) 360×360；检测器内不再裁剪
+04:23:14.896 ⚠ 以下快捷键被其他程序占用，没能注册成功: Ctrl+Alt+W(显隐检测框)  
+04:23:14.896    （显卡驱动常占用 Ctrl+Alt+方向键。仍可用界面按钮 / 托盘菜单 / Ctrl+Alt+W 操作）
+04:23:14.924 [音效引擎] WASAPI shared/minimum/RAW；周期=2.67ms 缓冲=5.83ms 设备报告延迟=0.00ms；设备保持打开，共享输出。
+04:23:14.929 [音效引擎] 已预载 E:\Gj\codmyx\音效助手多人精简版\音效库\COD_黑色行动6\01_普通击杀\killsound_BO6_headshot3.wav；触发不读磁盘；开头无明显静音，裁掉结尾静音 67ms（1078ms → 1011ms）
+04:23:14.932 [音效引擎] 已预载 E:\Gj\codmyx\音效助手多人精简版\音效库\COD_黑色行动6\02_爆头击杀\killsound_BO6_headshot2.wav；触发不读磁盘；开头无明显静音，裁掉结尾静音 120ms（1158ms → 1039ms）
+04:23:16.872 YOLO 模型加载成功：E:\DSHgkq\redx-yolo\yolo-app\models\crosshair.onnx  后端=CUDAExecutionProvider 输入=images 输出=output0 输出形状=1x6x8400（class=0 普通 / class=1 爆头）  预热=1209.7ms
+04:23:16.872 YOLO 推理后端=CUDAExecutionProvider；模型=E:\DSHgkq\redx-yolo\yolo-app\models\crosshair.onnx；阈值=0.70；输入=640；窗口=2/3；冷却=150ms；再武装=120ms；队列=2
+04:23:16.872 YOLO 红叉识别已启用：后端=CUDAExecutionProvider；类别元数据={0: 'crosshair_normal', 1: 'crosshair_headshot'}  生效=yolo（配置设备=auto，阈值=0.70）
+04:23:19.316 （启用声音=0，已跳过播放）
+04:23:19.316 [击杀时序] YOLO类别=crosshair_normal 置信度=0.920 bbox=(73.5,70.4,215.9,218.2) 本帧推理=13.72ms 排队=12.05ms 窗口命中=2/3 窗口首命中到本帧推理=40.54ms 播放提交=1.76ms 路径=WinMM（均非耳听总延迟）
+04:23:19.316 ★★ 普通击杀(YOLO红叉) ★ 置信度=0.920 窗口=2/3 bbox=73,70,216×218→播放已提交（检测线程直出，不等界面；播放提交调用耗时 0ms）
+04:23:19.316 [YOLO] 触发 类别=crosshair_normal 置信度=0.920 bbox=(73.5,70.4,215.9,218.2) 本帧推理=13.72ms 排队=12.05ms 窗口=2/3 端到端提交=49.59ms（窗口首次命中帧抓屏→PlaySoundFile提交返回，回调=8.57ms）
+04:23:19.316 ★★★ 判定击杀 #1 [普通击杀(YOLO红叉) ★ 置信度=0.920 窗口=2/3 bbox=73,70,216×218] → 播放音效  [用的音效=E:\Gj\codmyx\音效助手多人精简版\音效库\COD_黑色行动6\01_普通击杀\killsound_BO6_headshot3.wav]   （红叉线程直出，不等界面；界面记账比出声晚 0ms）
+04:23:22.043 [YOLO] 统计: 入队=400 丢弃=196 推理=202 检出=21 触发=1 队列=0/2 峰值=2 推理ms(avg=13.86 p95=16.09 max=33.66) 排队ms(avg=15.55 p95=19.48) 端到端ms(avg=49.59 p95=49.59 max=49.59) 工作集=967MB 托管堆=10MB

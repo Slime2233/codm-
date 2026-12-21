@@ -1,0 +1,116 @@
+{
+  "cuda_runtime": "CUDA 12.8 / cuDNN 9.10.2",
+  "packages": {
+    "nvidia-cuda-runtime-cu12": "12.8.90",
+    "nvidia-cublas-cu12": "12.8.4.1",
+    "nvidia-cudnn-cu12": "9.10.2.21",
+    "nvidia-cufft-cu12": "11.3.3.83",
+    "nvidia-cuda-nvrtc-cu12": "12.8.93",
+    "nvidia-nvjitlink-cu12": "12.8.93",
+    "microsoft-vc-redistributable": "14.52.37025.0",
+    "zlib": "1.2.3.0"
+  },
+  "files": {
+    "concrt140.dll": {
+      "bytes": 367976,
+      "sha256": "7707C325B7CC7A238B6D49113415606095D34B71FD87D9BD0FA02C4996CF0A0E"
+    },
+    "cublas64_12.dll": {
+      "bytes": 113716224,
+      "sha256": "9513540E4EC4C51EE9E7304138C2CC255C29A8C181F9E80C38EFA25738BECD99"
+    },
+    "cublasLt64_12.dll": {
+      "bytes": 674667520,
+      "sha256": "B199D1FF892A81B7FD3D57BA1781549609B41500B36008FEF326038393AD46C7"
+    },
+    "cudart64_12.dll": {
+      "bytes": 573952,
+      "sha256": "C2C9A9C22A9BCBA90E261825968836787B331038047A26770CFFB7A583C28344"
+    },
+    "cudnn64_9.dll": {
+      "bytes": 266288,
+      "sha256": "9EDBCDFF73B0AF070EB160B2CE66E59FECA04AA017351D8EEDCC5E8E149967D2"
+    },
+    "cudnn_adv64_9.dll": {
+      "bytes": 282445872,
+      "sha256": "F202E8FF36209AC4292FE2EF79D4539487495B3B948F0C978CC63298F43A1850"
+    },
+    "cudnn_cnn64_9.dll": {
+      "bytes": 4618272,
+      "sha256": "3F03DEC3B81F137F049E1D1C06FF469248EEF54FF9424B3B9045FC0F69559D1A"
+    },
+    "cudnn_engines_precompiled64_9.dll": {
+      "bytes": 513926688,
+      "sha256": "EBC2C1F74366B029A4350F7F9A3B109CCD5AA9B4AE02527950793DD29F7B74FB"
+    },
+    "cudnn_engines_runtime_compiled64_9.dll": {
+      "bytes": 20201008,
+      "sha256": "93AB6351CA0F2B6CA842F83D284E56C427525778C14657229801A13CF8121BD8"
+    },
+    "cudnn_graph64_9.dll": {
+      "bytes": 2420256,
+      "sha256": "A933EFEB280A3252297F92D79F7E83003BCBC6F665872D11645D1DBBAB9CB598"
+    },
+    "cudnn_heuristic64_9.dll": {
+      "bytes": 56823328,
+      "sha256": "458175F12771A35DE0EA39C04250D727C2424D42A7FFE0BC987AE81204748FBA"
+    },
+    "cudnn_ops64_9.dll": {
+      "bytes": 126508576,
+      "sha256": "851D8F4191A24B322B0BE738D191A3159455F0DA4DB47A19F5CC7AD6E55EDF61"
+    },
+    "cufft64_11.dll": {
+      "bytes": 276121600,
+      "sha256": "F4FEA9227B14843894AD5436725F9638B172171142C95291FC6AE7A493248221"
+    },
+    "msvcp140.dll": {
+      "bytes": 652224,
+      "sha256": "DC1A23807996FA7876A73DF67568E1D447E11C100BDCD55BD93C16102B342264"
+    },
+    "msvcp140_1.dll": {
+      "bytes": 35688,
+      "sha256": "BC62834072E3E2174924D486140E2DC4CAC49F051122146A26373BCEFC7404EE"
+    },
+    "msvcp140_2.dll": {
+      "bytes": 271728,
+      "sha256": "04F59EF26E5B13B0CACF3EB23B4CB31BB6EB6F82D488BB9621787F9FD291A95E"
+    },
+    "msvcp140_atomic_wait.dll": {
+      "bytes": 58816,
+      "sha256": "060D73773FE26183A3EC3BC4DC2E3C0823D64699ABB12A599F8A3793E16E968B"
+    },
+    "msvcp140_codecvt_ids.dll": {
+      "bytes": 31168,
+      "sha256": "A60DAE421C4BC9F027A62096452082B42CC426AD3312C6BA4F3CF68EC9AB4032"
+    },
+    "nvJitLink_120_0.dll": {
+      "bytes": 77860352,
+      "sha256": "959D3CB44527EC884DB8DC20772520B584DBE7D622D11B0530E6326417078B3E"
+    },
+    "nvrtc-builtins64_128.dll": {
+      "bytes": 6356480,
+      "sha256": "A7AFA2A40CBD3F922A33D8BF71C13CB26CA707C7016A9BC5FCDE36759BA668F5"
+    },
+    "nvrtc64_120_0.dll": {
+      "bytes": 86728192,
+      "sha256": "02D2D7EF4690BF1A55DDA1D3AC94C86CE8D16920071C87BCD3E70E94EF346E93"
+    },
+    "vccorlib140.dll": {
+      "bytes": 351592,
+      "sha256": "4A4730B1C8651824615496CD3567443A38CE0D5D6882C43169F0C5A99EC9AA83"
+    },
+    "vcruntime140.dll": {
+      "bytes": 176496,
+      "sha256": "79FFF492268D30DD8A9B0D36AD40F9FB1128FE9C94F3B1FB5059F31A38584055"
+    },
+    "vcruntime140_1.dll": {
+      "bytes": 50624,
+      "sha256": "6355AE86DA8AA1AE02ABD22DEC90EF1CF84157EB208312380674DFE056912A47"
+    },
+    "zlibwapi.dll": {
+      "bytes": 89088,
+      "sha256": "1F047FAEC08D9A35C304FB4A7CF13853589359A8F7CBFDD48C5D5807712DCF05"
+    }
+  },
+  "total_bytes": 2245320008
+}

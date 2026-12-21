@@ -1,0 +1,31 @@
+准星红叉 YOLO 版 · 其他电脑运行要求
+
+一、支持范围
+- 系统：Windows 10 / Windows 11 x64。
+- .NET Framework 4.8（Windows 10 1903 及以上、Windows 11 默认包含；老系统需先安装）。
+- 显卡：GPU 加速需要 NVIDIA 显卡 + 能运行 CUDA 12.8 的 NVIDIA 驱动（建议安装 NVIDIA 官网最新 Game Ready / Studio 驱动）。
+- 没有 NVIDIA 显卡或驱动不支持时，程序按设计回退 CPU，仍可运行，但延迟明显变大（单段实测约 180~250 ms）。
+
+二、不需要额外安装
+- 不需要 Python、CUDA Toolkit、cuDNN，也不需要设置 PATH 或 CUDA_PATH。
+- 本目录已自带 CUDA 12.8 / cuDNN 9.10.2 运行库（约 2.1 GB），以及 Visual C++ 2015-2022 x64 运行库；随包清单见 `CUDA运行库清单.json`，许可证见 `THIRD_PARTY_LICENSES\`。
+- 如果对方电脑已经安装了其他版本的 CUDA/cuDNN，本目录内同名 DLL 会优先被当前程序加载，不影响系统里的其他软件。
+
+三、使用方式
+1. 整个文件夹复制到对方电脑，保持目录结构，不要只复制 exe；`models`、`音效库`、`config.ini`、运行时 DLL 都要在。
+2. 先启动游戏并让游戏窗口在前台，再双击 `击杀音效助手.exe`。
+   - config.ini 当前为：`引擎=yolo`、`执行设备=auto`、`置信度阈值=0.70`、`多人仅游戏前台=1`。
+   - 游戏不在前台时，按配置不会抓取/识别。
+3. 配置/方案里如果是原电脑的绝对音效路径，启动时会按文件名自动解析到本目录 `音效库`；无需手动改路径（已验证，见验收记录 `moved_sound_paths.txt`）。
+4. 启动后看 `运行记录\运行日志.txt`：
+   - 成功使用 GPU：`YOLO 模型加载成功` / `YOLO 红叉识别已启用` 行含 `后端=CUDAExecutionProvider`。
+   - 回退 CPU：含 `后端=CPUExecutionProvider` 和 `CUDA 初始化失败：...`；这是自动降级，不影响程序继续运行。
+5. 首次运行未签名 exe 可能触发 Windows SmartScreen：选“更多信息 → 仍要运行”。若从网上下载 zip，可先右键 zip → 属性 → 解除锁定，再解压。
+
+四、已验证 / 未验证
+- 已验证：在干净便携副本中，把 PATH 限制为仅 Windows 系统目录、去掉 CUDA/Python 环境变量后，程序从自身目录加载 CUDA 12.8 / cuDNN 9.10.2，日志为 `CUDAExecutionProvider`；完整整机回放 test 30/30、val 22/23；模拟无显卡（CUDA_VISIBLE_DEVICES=-1）时自动回退 CPU；并完成 10 分钟稳定性测试。证据在程序目录的 `验收记录\`。
+- 已验证：强制 CPU 模式可运行；模型缺失时的自动回退 legacy 有日志证据。
+- 未能在第二台物理电脑上实际重跑；不同显卡驱动版本、无 NVIDIA 驱动、N 版 Windows、独占全屏游戏等差异需要按上述检查方法确认。若对方日志仍是 CPU，优先升级 NVIDIA 驱动；若不兼容也不影响 CPU 版本运行。
+
+五、体积说明
+- 程序目录增加约 2.1 GB 的 CUDA/cuDNN 运行库。若只需要在单台带 CUDA 环境的电脑上跑，可以删除本目录 CUDA DLL 并自行配置 PATH，以缩小体积。

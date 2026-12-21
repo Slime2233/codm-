@@ -1,0 +1,43 @@
+{
+  "source": "PyPI (pip download --no-deps)",
+  "packages": [
+    {
+      "file": "nvidia_cublas_cu12-12.8.4.1-py3-none-win_amd64.whl",
+      "bytes": 567544208,
+      "sha256": "47E9B82132FA8D2B4944E708049229601448AAAD7E6F296F630F2D1A32DE35AF"
+    },
+    {
+      "file": "nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-win_amd64.whl",
+      "bytes": 73586838,
+      "sha256": "7A4B6B2904850FE78E0BD179C4B655C404D4BB799EF03DDC60804247099AE909"
+    },
+    {
+      "file": "nvidia_cuda_runtime_cu12-12.8.90-py3-none-win_amd64.whl",
+      "bytes": 944318,
+      "sha256": "C0C6027F01505BFED6C3B21EC546F69C687689AAD5F1A377554BC6CA4AA993A8"
+    },
+    {
+      "file": "nvidia_cudnn_cu12-9.10.2.21-py3-none-win_amd64.whl",
+      "bytes": 692992268,
+      "sha256": "C6288DE7D63E6CF62988F0923F96DC339CEA362DECB1BF5B3141883392A7D65E"
+    },
+    {
+      "file": "nvidia_cufft_cu12-11.3.3.83-py3-none-win_amd64.whl",
+      "bytes": 192216559,
+      "sha256": "7A64A98EF2A7C47F905AAF8931B69A3A43F27C55530C698BB2ED7C75C0B42CB7"
+    },
+    {
+      "file": "nvidia_nvjitlink_cu12-12.8.93-py3-none-win_amd64.whl",
+      "bytes": 268553710,
+      "sha256": "BD93FBEEEE850917903583587F4FC3A4EAFA022E34572251368238AB5E6BD67F"
+    }
+  ],
+  "install": [
+    "nvidia-cuda-runtime-cu12==12.8.90",
+    "nvidia-cublas-cu12==12.8.4.1",
+    "nvidia-cudnn-cu12==9.10.2.21",
+    "nvidia-cufft-cu12==11.3.3.83",
+    "nvidia-cuda-nvrtc-cu12==12.8.93",
+    "nvidia-nvjitlink-cu12==12.8.93"
+  ]
+}

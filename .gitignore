@@ -1,0 +1,46 @@
+# --- 构建产物 / 运行库（由 NuGet 还原或 build.ps1 生成，不提交）---
+/源码/obj/
+/源码/bin/
+/源码/构建日志.txt
+/bin/
+/obj/
+/击杀音效助手.exe
+/击杀音效助手.exe.config
+/*.dll
+/*.pdb
+/*.lib
+
+# --- 本机用户数据 ---
+/config.ini
+/方案.ini
+/本机校准.ini
+/运行记录/
+/启动错误.txt
+/开机启动错误.txt
+
+# --- 音效库：只保留说明文档，不提交任何音频 ---
+/音效库/*
+!/音效库/README.md
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# --- IDE / 编辑器 ---
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- 发布与其他临时文件 ---
+/dist/
+/*.zip
+/*.7z
+/*.log

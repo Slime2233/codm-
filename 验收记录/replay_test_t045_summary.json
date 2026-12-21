@@ -1,0 +1,23 @@
+{
+  "split": "test",
+  "device": "auto",
+  "threshold": 0.45,
+  "actual_backend": "CUDAExecutionProvider",
+  "clips": 17,
+  "gt_events": 30,
+  "triggers": 33,
+  "pre_roll_or_black_triggers": 0,
+  "matched_events": 30,
+  "matched_triggers": 30,
+  "class_ok_events": 30,
+  "false_triggers": 3,
+  "negative_clips": [
+    "c31",
+    "c41"
+  ],
+  "tolerance_frames": 5,
+  "event_recall": 1.0,
+  "trigger_precision": 0.9090909090909091,
+  "class_accuracy": 1.0,
+  "gt_events_missed": []
+}

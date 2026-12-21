@@ -1,0 +1,11 @@
+# Python-only training/export extras. The desktop app itself does NOT use Python.
+# Install a CUDA-enabled PyTorch build for your GPU first (see README), then:
+#   pip install -r requirements.txt
+ultralytics>=8.3
+onnx>=1.16
+onnxslim>=0.1.31
+onnxruntime>=1.18
+pyyaml>=6
+numpy>=1.26
+opencv-python>=4.8
+pillow>=10

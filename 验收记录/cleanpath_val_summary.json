@@ -1,0 +1,29 @@
+{
+  "split": "val",
+  "device": "auto",
+  "threshold": 0.7,
+  "actual_backend": "CUDAExecutionProvider",
+  "clips": 16,
+  "gt_events": 23,
+  "triggers": 23,
+  "pre_roll_or_black_triggers": 0,
+  "matched_events": 22,
+  "matched_triggers": 22,
+  "class_ok_events": 22,
+  "false_triggers": 1,
+  "negative_clips": [
+    "c26"
+  ],
+  "tolerance_frames": 5,
+  "event_recall": 0.9565217391304348,
+  "trigger_precision": 0.9565217391304348,
+  "class_accuracy": 1.0,
+  "gt_events_missed": [
+    {
+      "clip": "c24",
+      "start": 38,
+      "end": 51,
+      "cls": 0
+    }
+  ]
+}

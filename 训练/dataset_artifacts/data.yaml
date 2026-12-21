@@ -1,0 +1,7 @@
+path: E:/DSHgkq/redx-yolo/dataset_v2
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: crosshair_normal
+  1: crosshair_headshot

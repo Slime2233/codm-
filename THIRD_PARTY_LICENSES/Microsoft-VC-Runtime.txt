@@ -1,0 +1,9 @@
+Microsoft Visual C++ Redistributable runtime files (x64), version 14.52.37025.0.
+Files: concrt140.dll, msvcp140.dll, msvcp140_1.dll, msvcp140_2.dll,
+msvcp140_atomic_wait.dll, msvcp140_codecvt_ids.dll, vccorlib140.dll,
+vcruntime140.dll, vcruntime140_1.dll.
+
+These DLLs are app-local copies required by ONNX Runtime's native CUDA provider.
+They are redistributable per the Microsoft Visual Studio license terms for the
+Visual C++ Redistributable. See Microsoft's Visual Studio licensing information:
+https://visualstudio.microsoft.com/license-terms/

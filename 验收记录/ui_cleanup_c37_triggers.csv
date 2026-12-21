@@ -1,0 +1,2 @@
+time_ms,clip,frame,class_name,conf,bbox,infer_ms,queue_ms,window_hits,window_size,e2e_ms
+15799316,c37,23,crosshair_normal,0.92,"73.5,70.4,215.9,218.2",13.72,12.05,2,3,49.59

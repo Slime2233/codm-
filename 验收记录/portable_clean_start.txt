@@ -1,0 +1,26 @@
+﻿=== PORTABLE CLEAN PATH / CUDA STARTUP === PATH=C:\Windows\System32;C:\Windows CUDA_VISIBLE_DEVICES=(unset) alive_after_15s=True
+VCRUNTIME140_1_CLR0400.dll | C:\WINDOWS\SYSTEM32\VCRUNTIME140_1_CLR0400.dll
+VCRUNTIME140_CLR0400.dll | C:\WINDOWS\SYSTEM32\VCRUNTIME140_CLR0400.dll
+MSVCP140.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\MSVCP140.dll
+VCRUNTIME140_1.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\VCRUNTIME140_1.dll
+VCRUNTIME140.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\VCRUNTIME140.dll
+MSVCP140_1.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\MSVCP140_1.dll
+MSVCP140_CLR0400.dll | C:\WINDOWS\SYSTEM32\MSVCP140_CLR0400.dll
+cudart64_12.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudart64_12.dll
+cudnn64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn64_9.dll
+cublas64_12.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cublas64_12.dll
+cufft64_11.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cufft64_11.dll
+cublasLt64_12.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cublasLt64_12.dll
+cudnn_graph64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn_graph64_9.dll
+cudnn_ops64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn_ops64_9.dll
+cudnn_engines_precompiled64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn_engines_precompiled64_9.dll
+cudnn_heuristic64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn_heuristic64_9.dll
+cudnn_engines_runtime_compiled64_9.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\cudnn_engines_runtime_compiled64_9.dll
+nvrtc64_120_0.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\nvrtc64_120_0.dll
+nvrtc-builtins64_128.dll | E:\Gj\codmyx\音效助手多人精简版_便携版\nvrtc-builtins64_128.dll
+--- log ---
+03:17:20.211 检测线程已启动：4ms/次（一帧只抓一次屏，红叉与击杀栏共用）
+03:17:20.213 ==== CODM 击杀音效助手（M HUB 风格版）启动 ====
+03:17:20.217 识别引擎配置：yolo（当前生效 yolo(初始化中)）  模型=E:\Gj\codmyx\音效助手多人精简版_便携版\models\crosshair.onnx
+03:17:22.140 YOLO 模型加载成功：E:\Gj\codmyx\音效助手多人精简版_便携版\models\crosshair.onnx  后端=CUDAExecutionProvider 输入=images 输出=output0 输出形状=1x6x8400（class=0 普通 / class=1 爆头）  预热=1452.6ms
+03:17:22.141 YOLO 红叉识别已启用：后端=CUDAExecutionProvider；类别元数据={0: 'crosshair_normal', 1: 'crosshair_headshot'}  生效=yolo（配置设备=auto，阈值=0.70）

@@ -1,0 +1,20 @@
+{
+  "split": "test+val",
+  "device": "auto",
+  "threshold": 0.7,
+  "actual_backend": "CUDAExecutionProvider",
+  "clips": 1,
+  "gt_events": 1,
+  "triggers": 1,
+  "pre_roll_or_black_triggers": 0,
+  "matched_events": 1,
+  "matched_triggers": 1,
+  "class_ok_events": 1,
+  "false_triggers": 0,
+  "negative_clips": [],
+  "tolerance_frames": 5,
+  "event_recall": 1.0,
+  "trigger_precision": 1.0,
+  "class_accuracy": 1.0,
+  "gt_events_missed": []
+}

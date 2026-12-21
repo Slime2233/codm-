@@ -1,0 +1,23 @@
+{
+  "duration_s": 601.1,
+  "app_exited_during": false,
+  "fallback": false,
+  "ready_line": "02:30:12.875 YOLO 红叉识别已启用：后端=CUDAExecutionProvider；类别元数据={0: 'crosshair_normal', 1: 'crosshair_headshot'}  生效=yolo（配置设备=auto，阈值=0.70）",
+  "trigger_count": 224,
+  "error_lines": [],
+  "stats_lines": 119,
+  "last_stats": "02:40:08.718 [YOLO] 统计: 入队=83321 丢弃=38916 推理=44403 检出=5753 触发=223 队列=2/2 峰值=2 推理ms(avg=12.91 p95=14.59 max=65.29) 排队ms(avg=15.33 p95=19.39) 端到端ms(avg=44.95 p95=68.97 max=85.70) 工作集=801MB 托管堆=9MB",
+  "samples_n": 60,
+  "peak_ws_mb": 911.5,
+  "peak_private_mb": 1773.8,
+  "clips": [
+    "c06",
+    "c13",
+    "c31",
+    "c37",
+    "c41",
+    "c59",
+    "c74"
+  ],
+  "playlist_entries": 350
+}

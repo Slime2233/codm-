@@ -1,0 +1,14 @@
+# Copy this file next to your dataset (or edit path/train/val) and pass it to
+# train_crosshair.py --data. Images must already be the runtime-consistent ROI
+# crops (e.g. 360x360 at 1080p / 480x480 at 1440p), NOT full 1920x1080 frames.
+#
+# Class order is fixed for the app:
+#   0 = normal kill marker  (crosshair_normal)
+#   1 = headshot kill marker (crosshair_headshot)
+path: E:/DSHgkq/redx-yolo/dataset
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: crosshair_normal
+  1: crosshair_headshot
