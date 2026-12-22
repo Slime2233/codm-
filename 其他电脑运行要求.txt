@@ -1,31 +1,56 @@
-准星红叉 YOLO 版 · 其他电脑运行要求
+准星红叉 YOLO 版 v2.1.3 通用 GPU 版 · 其他电脑运行要求
 
 一、支持范围
 - 系统：Windows 10 / Windows 11 x64。
 - .NET Framework 4.8（Windows 10 1903 及以上、Windows 11 默认包含；老系统需先安装）。
-- 显卡：GPU 加速需要 NVIDIA 显卡 + 能运行 CUDA 12.8 的 NVIDIA 驱动（建议安装 NVIDIA 官网最新 Game Ready / Studio 驱动）。
-- 没有 NVIDIA 显卡或驱动不支持时，程序按设计回退 CPU，仍可运行，但延迟明显变大（单段实测约 180~250 ms）。
+- NVIDIA + 支持 CUDA 12.8 的驱动：使用 CUDA（runtime\cuda）。
+- 支持 DirectX 12 的 NVIDIA / AMD / Intel 显卡：使用 DirectML（runtime\dml），不需要 CUDA。
+- 没有可用显卡、显卡不支持 DirectX 12 或驱动不满足时：程序自动回退 CPU，仍可运行，但延迟明显变大。
+- v2.1.3 的主程序会依次尝试：auto 下优先 CUDA，其次 DirectML，最后 CPU；也可在 config.ini 中手动填 执行设备=cuda / dml / cpu。
 
 二、不需要额外安装
-- 不需要 Python、CUDA Toolkit、cuDNN，也不需要设置 PATH 或 CUDA_PATH。
-- 本目录已自带 CUDA 12.8 / cuDNN 9.10.2 运行库（约 2.1 GB），以及 Visual C++ 2015-2022 x64 运行库；随包清单见 `CUDA运行库清单.json`，许可证见 `THIRD_PARTY_LICENSES\`。
-- 如果对方电脑已经安装了其他版本的 CUDA/cuDNN，本目录内同名 DLL 会优先被当前程序加载，不影响系统里的其他软件。
+- 不需要 Python、CUDA Toolkit、cuDNN，也不需要设置 PATH、CUDA_PATH 或额外安装 DirectML。
+- runtime\cuda 已自带 CUDA 12.8 / cuDNN 9.10.2 / cuFFT / NVRTC / NVJitLink、VC++ 2015-2022 x64 与 ONNX Runtime 的 CUDA 原生文件（约 2.4 GB，其中 CUDA/cuDNN/VC++ 约 2.1 GB）。
+- runtime\dml 已自带 DirectML 1.15.4、DirectML 版 ONNX Runtime 原生文件与 VC++ x64（约 35 MB）。
+- 清单见 CUDA运行库清单.json、DirectML运行库清单.json；许可证见 THIRD_PARTY_LICENSES\。
+- 本目录内同名 DLL 只随本程序加载，不会修改系统里的 CUDA/cuDNN 或其他软件。
 
 三、使用方式
-1. 整个文件夹复制到对方电脑，保持目录结构，不要只复制 exe；`models`、`音效库`、`config.ini`、运行时 DLL 都要在。
-2. 先启动游戏并让游戏窗口在前台，再双击 `击杀音效助手.exe`。
-   - config.ini 当前为：`引擎=yolo`、`执行设备=auto`、`置信度阈值=0.70`、`多人仅游戏前台=1`。
-   - 游戏不在前台时，按配置不会抓取/识别。
-3. 配置/方案里如果是原电脑的绝对音效路径，启动时会按文件名自动解析到本目录 `音效库`；无需手动改路径（已验证，见验收记录 `moved_sound_paths.txt`）。
-4. 启动后看 `运行记录\运行日志.txt`：
-   - 成功使用 GPU：`YOLO 模型加载成功` / `YOLO 红叉识别已启用` 行含 `后端=CUDAExecutionProvider`。
-   - 回退 CPU：含 `后端=CPUExecutionProvider` 和 `CUDA 初始化失败：...`；这是自动降级，不影响程序继续运行。
+1. 整个文件夹复制到对方电脑，保持目录结构，不要只复制 exe。models、音效库、config.ini、根目录的托管 DLL，以及 runtime\cuda、runtime\dml 两个目录都要在。
+2. v2.1.3 使用 runtime 子目录（与 v2.1.0～v2.1.2 相同）；如果从 v2.0.0 升级，请解压为全新文件夹，不要覆盖 v2.0.0。根目录残留的旧 onnxruntime*.dll 会优先于 runtime 子目录加载。v2.1.0～v2.1.2 用户可用升级包只覆盖 exe 与文档；迁移时只复制 config.ini、方案.ini、音效库\ 到全新文件夹。
+3. 先启动游戏并让游戏窗口在前台，再双击 击杀音效助手.exe。
+   - config.ini 当前为：引擎=yolo、执行设备=auto、置信度阈值=0.70、低占用模式=0（低延迟优先）、CUDA内存优化=1、按需加载=1、空闲卸载秒=30、多人仅游戏前台=1。
+   - 游戏不在前台时按配置不会抓取/识别；开启 按需加载 时也不会提前加载 YOLO 和显卡运行库。切回游戏窗口后约 1~2 秒内完成加载，期间红叉通道暂停。
+4. 启动后看顶部状态和 运行记录\运行日志.txt：
+   - 顶部状态会显示：检测运行中 · YOLO 红叉 · CUDA / DirectML / CPU；按需加载尚未触发时显示：检测运行中 · YOLO 按需加载（等待游戏）。
+   - 日志里可能先出现“YOLO 按需加载：当前没有前台游戏窗口...”，等游戏窗口激活后出现“YOLO 原生运行库=CUDA/DirectML 目录=...”，再出现“YOLO 模型加载成功 ... 后端=CUDAExecutionProvider / DmlExecutionProvider / CPUExecutionProvider”。
+   - 回退 CPU 时，日志会有“GPU说明=...初始化失败：...”以及后端=CPUExecutionProvider；程序会继续运行。DirectML 失败常见原因是显卡/驱动不支持 DirectX 12，CUDA 失败常见原因是 NVIDIA 驱动低于 12.8。 
 5. 首次运行未签名 exe 可能触发 Windows SmartScreen：选“更多信息 → 仍要运行”。若从网上下载 zip，可先右键 zip → 属性 → 解除锁定，再解压。
+6. 运行中把 执行设备 在 cuda 与 dml 之间切换，需要重启程序（原生运行库一个进程只能加载一套）；auto/其他参数的热重载不必重启。
+7. 显卡占用偏高时，在「识别」页的「检测开关」打开「低占用优先」（或 config.ini 的 [准星YOLO] 低占用模式=1）。开启后 YOLO 最高 30fps，关闭为低延迟优先（不限帧率）；切换立即生效，不改变模型和阈值。低占用模式下触发确认会略慢。
+8. 内存占用：v2.1.2 默认 [准星YOLO] CUDA内存优化=1（CUDA 路径限制 cuDNN 卷积工作区为 32MB、显存按需扩容）；设为 0 可恢复 ORT 默认策略。v2.1.3 默认 按需加载=1、空闲卸载秒=30：没有前台游戏窗口时不加载模型和原生运行库；游戏窗口离开前台超过 30 秒后停掉 YOLO、释放会话并回收工作集，窗口再次激活时自动重新加载。可在 config.ini 把 按需加载 设为 0 以关闭（启动即加载并常驻，优先最低延迟）。该功能只降低空闲/待机工作集；游戏内 CUDA 路径仍会有约 0.9GB 的 CUDA/cuDNN 运行库工作集。NVIDIA 机器如果更在意系统内存，可把 执行设备 设为 dml（需要重启程序），但延迟会高于 CUDA；模型、阈值、门控不变。DirectML 路径按 EP 要求关闭 memory pattern。若看的是任务管理器“提交大小”，CUDA 运行库的已提交内存要等进程退出才完全释放。
 
-四、已验证 / 未验证
-- 已验证：在干净便携副本中，把 PATH 限制为仅 Windows 系统目录、去掉 CUDA/Python 环境变量后，程序从自身目录加载 CUDA 12.8 / cuDNN 9.10.2，日志为 `CUDAExecutionProvider`；完整整机回放 test 30/30、val 22/23；模拟无显卡（CUDA_VISIBLE_DEVICES=-1）时自动回退 CPU；并完成 10 分钟稳定性测试。证据在程序目录的 `验收记录\`。
-- 已验证：强制 CPU 模式可运行；模型缺失时的自动回退 legacy 有日志证据。
-- 未能在第二台物理电脑上实际重跑；不同显卡驱动版本、无 NVIDIA 驱动、N 版 Windows、独占全屏游戏等差异需要按上述检查方法确认。若对方日志仍是 CPU，优先升级 NVIDIA 驱动；若不兼容也不影响 CPU 版本运行。
+四、请朋友反馈时带上这些信息
+- 显卡型号和驱动版本（NVIDIA 驱动版本，或 AMD / Intel 显卡驱动版本）。
+- 运行日志中“YOLO 原生运行库=...”“YOLO 模型加载成功...后端=...”两行，以及顶部状态显示的后端。
+- 是否成功检测并播放音效、使用的是普通还是爆头音效；如有误报/漏报，请说明地图和武器。
+- 如果尾行有“GPU说明=...”，把整行发回；必要时附 运行记录\运行日志.txt。
+- 如果反馈显卡占用，请注明显卡型号，并分别在关闭/开启「低占用优先」时记录任务管理器的 GPU 利用率、游戏是否掉帧，以及日志里的“推理模式=...”。
+- 如果反馈内存占用，请注明是任务管理器的“内存（活动专用工作集）”还是“提交大小”、是游戏内还是空闲状态，并附上日志里的“工作集=...MB 托管堆=...MB”、是否出现“YOLO 按需加载”/“YOLO 空闲卸载”、以及 config.ini 里的 按需加载/空闲卸载秒/执行设备 当前值。NVIDIA 请同时说明 执行设备 是 auto/cuda 还是 dml；Intel/AMD 请注明显卡型号和驱动版本。
+- 如果电脑上同时有 NVIDIA 和 AMD/Intel 显卡，请说明希望用哪一块；目前 auto 会优先 NVIDIA CUDA，DirectML 默认使用设备 0，不提供手动选择显卡编号的配置。
 
-五、体积说明
-- 程序目录增加约 2.1 GB 的 CUDA/cuDNN 运行库。若只需要在单台带 CUDA 环境的电脑上跑，可以删除本目录 CUDA DLL 并自行配置 PATH，以缩小体积。
+五、已验证 / 待验证
+- 本机（RTX 3060 Ti，驱动 CUDA API 13.3，计算能力 8.6）已验证：
+  - 执行设备=auto 选中 CUDA，并对 4 张 test 帧得到正确类别与置信度。
+  - 执行设备=dml 选中 DirectML，同样得到正确类别与置信度。
+  - 执行设备=cpu 与显式隐藏 CUDA（CUDA_VISIBLE_DEVICES=-1）时回退 CPU。
+  - 用打包后的实际 exe 启动，日志和顶栏显示对应后端。
+- v2.1.1 本机（DirectML）在 RTX 3060 Ti 上验证：低延迟优先 5 秒推理 409 次（约 82fps）；开启低占用优先后 5 秒推理 140 次（约 28fps），队列从 2/2 常满变为 0/2；界面开关可即时写入并切换，无需重启。
+- v2.1.2 本机（RTX 3060 Ti）最终 exe 在强制 CUDA / 强制 DirectML 两条路径上分别验证：模型加载成功、后端未回退、低占用 30fps 档 5 秒推理 139/138 次，工作集约 960MB（CUDA）/344MB（DirectML），托管堆约 8–9MB；当时后台有游戏占用 GPU，延迟数值不作性能基线。没有重跑完整 17 段 test 回放；内存降幅和 Intel Arc B580 的表现待朋友实机反馈。
+- v2.1.3 本机（RTX 3060 Ti）验证按需加载/空闲释放：没有前台游戏窗口启动时工作集约 43MB、未加载模型；用 UnityWndClass 前台测试窗口触发后，CUDA 模型加载成功并正常统计推理（加载预热约 1.4 秒，5 秒 430 次推理）；关闭测试窗口并且空闲超过测试设置的 3 秒后日志出现“YOLO 空闲卸载”，工作集降到约 7MB；再次激活测试窗口后自动重新加载并继续推理。旧配置缺少新键时默认 按需加载=开、空闲卸载秒=30。默认空闲阈值 30 秒；未重跑完整 17 段回放。
+- 尚未在 AMD / Intel 或较旧 NVIDIA 驱动的实体机重跑；普通完整 17 段 test 回放（30/30）和 10 分钟稳定性原为 v2.0.0 CUDA 路径的验收记录。DirectML 路径以及 v2.1.1 低占用模式在 Intel Arc B580 等实体机上的兼容性、延迟、显卡占用和误报/漏报情况请以上述朋友实机反馈为准。
+- 若对方日志停在 CPU，优先检查显卡驱动。NVIDIA 可升级到支持 CUDA 12.8 的驱动；AMD / Intel 请安装支持 DirectX 12 的最新显卡驱动。
+- 完整使用说明、配置与算法说明见 使用说明.md。
+
+六、体积说明
+- 程序目录增加约 2.4 GB 的 runtime\cuda 与约 37 MB 的 runtime\dml（整个便携文件夹约 2.5 GB）。只给 AMD/Intel 显卡使用时可以删除 runtime\cuda 以减小体积；只给 NVIDIA CUDA 使用时可以删除 runtime\dml；至少保留其中一个 runtime 目录以便 YOLO 的 CPU 回退路径仍可加载 ONNX Runtime。不要只删除某个 runtime 目录内部的单个 DLL。

@@ -27,8 +27,10 @@ if(Test-Path -LiteralPath $output){
     catch { throw '请先从托盘退出音效助手，再编译。' }
 }
 
-# SDK 风格工程：net462 / x64，ONNX Runtime GPU 包同时提供 CUDA 与 CPU 执行后端。
-# 运行时文件（EXE/DLL/config）复制到上级目录；config.ini、模型、音效库等用户文件不覆盖。
+# SDK 风格工程：net462 / x64，构建时由 ONNX Runtime GPU 包提供托管封装与 CUDA 原生 DLL。
+# 托管文件复制到上级目录；原生 ONNX Runtime 文件放入 runtime\cuda，避免根目录原生 DLL
+# 抢在 DirectML 路径之前加载。runtime\dml 的原生文件由完整 Release 便携包提供。
+# config.ini、模型、音效库等用户文件不覆盖。
 if(Test-Path -LiteralPath $outDir){ Remove-Item -LiteralPath $outDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $buildLog=Join-Path $PSScriptRoot '构建日志.txt'
@@ -40,19 +42,37 @@ if($LASTEXITCODE -ne 0){
 $builtExe=Join-Path $outDir '击杀音效助手.exe'
 if(-not (Test-Path -LiteralPath $builtExe)){throw '编译输出缺少 击杀音效助手.exe'}
 
+$runtimeCuda=Join-Path $root 'runtime\cuda'
+$runtimeDml=Join-Path $root 'runtime\dml'
+New-Item -ItemType Directory -Force -Path $runtimeCuda | Out-Null
+$onnxNative=@('onnxruntime.dll','onnxruntime_providers_cuda.dll','onnxruntime_providers_shared.dll')
+
 $copied=0
 Get-ChildItem -LiteralPath $outDir -File | Where-Object {
     $_.Name -notlike '*.lib' -and
     $_.Name -ne 'onnxruntime_providers_tensorrt.dll' -and
-    $_.Name -notlike '*.pdb'
+    $_.Name -notlike '*.pdb' -and
+    ($onnxNative -notcontains $_.Name)
 } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $root $_.Name) -Force
     $copied++
 }
+# Native ORT files live in runtime\cuda in the universal layout.  Old root
+# copies must be removed or Windows would load them before runtime\dml.
+foreach($n in $onnxNative){
+    $src=Join-Path $outDir $n
+    if(-not (Test-Path -LiteralPath $src)){throw ('编译输出缺少原生运行库：' + $n)}
+    Copy-Item -LiteralPath $src -Destination (Join-Path $runtimeCuda $n) -Force
+    $copied++
+}
+foreach($n in $onnxNative + @('onnxruntime_providers_tensorrt.dll')){
+    $old=Join-Path $root $n
+    if(Test-Path -LiteralPath $old){Remove-Item -LiteralPath $old -Force}
+}
 
 $yoloHash=(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Yolo') -Filter '*.cs' | Sort-Object Name | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join ''
 $info=[ordered]@{
-    version='v2-yolo'
+    version='v2.1.3-universal'
     target_framework='net462'
     platform='x64'
     source_sha256=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
@@ -61,7 +81,10 @@ $info=[ordered]@{
     exe_sha256=(Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash
     build_sha256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     copied_files=$copied
-    note='运行时不再保证单 exe；ONNX Runtime/CUDA 等 DLL 必须与 击杀音效助手.exe 同目录。config.ini、models、音效库不覆盖。'
+    note='运行时确保根目录没有 onnxruntime*.dll；原生运行时位于 runtime\cuda 和 runtime\dml。DirectML 原生文件不由此构建生成，需从完整 Release 便携包复制。config.ini、models、音效库不覆盖。'
 }
 $info | ConvertTo-Json | Set-Content -LiteralPath $infoPath -Encoding UTF8
-Write-Output ('编译完成：' + $copied + ' 个运行时文件已复制到 ' + $root + '；模型请放在 models\crosshair.onnx。')
+if(-not (Test-Path -LiteralPath (Join-Path $runtimeDml 'onnxruntime.dll'))){
+    Write-Output ('提示：尚未找到 ' + $runtimeDml + ' 的 DirectML 运行库；通用 GPU 版需从完整 Release 便携包复制该目录。')
+}
+Write-Output ('编译完成：' + $copied + ' 个文件已更新；CUDA 原生目录=' + $runtimeCuda + '；模型请放在 models\crosshair.onnx。')

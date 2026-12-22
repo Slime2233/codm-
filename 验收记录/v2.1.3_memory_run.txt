@@ -1,0 +1,28 @@
+00:03:08.860 YOLO 按需加载：当前没有前台游戏窗口，模型和显卡后端暂不加载（游戏窗口激活后自动加载；按需加载=0 可关闭）
+00:03:08.862 检测线程已启动：4ms/次（一帧只抓一次屏，红叉与击杀栏共用）
+00:03:08.864 ==== CODM 击杀音效助手（M HUB 风格版）启动 ====
+00:03:08.864 击杀音效：E:\DSHgkq\memtest3\音效库\COD_MW3\01_普通击杀\Killsound_MW3_normal.wav  音量=30%
+00:03:08.864 爆头音效：E:\DSHgkq\memtest3\音效库\COD_MW3\02_爆头击杀\Killsound_MW3_headshot.wav  音量=33%
+00:03:08.864 音效方案：默认方案（共 1 个）
+00:03:08.866 识别引擎配置：yolo（当前生效 yolo(按需加载)）  模型=E:\DSHgkq\memtest3\models\crosshair.onnx
+00:03:08.866 YOLO 配置：设备=cuda（auto=优先CUDA，其次DirectML，失败回退CPU）  置信度阈值=0.70  输入尺寸=640x640  窗口=2/3  冷却=150ms  再次武装=120ms  队列容量=2  推理模式=低延迟优先（不限推理帧率）  CUDA显存优化=开  按需加载=开(3s)
+00:03:08.866 YOLO ROI：参考 偏移=(0,0) 尺寸=480×480（2560×1440 基准）→ 实际框=(780,360) 360×360；检测器内不再裁剪
+00:03:08.874 快捷键注册成功（Ctrl+Alt+Q/W/方向键/I）
+00:03:08.893 [音效引擎] WASAPI shared/minimum/RAW；周期=2.67ms 缓冲=5.83ms 设备报告延迟=0.00ms；设备保持打开，共享输出。
+00:03:08.897 [音效引擎] 已预载 E:\DSHgkq\memtest3\音效库\COD_MW3\01_普通击杀\Killsound_MW3_normal.wav；触发不读磁盘；开头无明显静音，裁掉结尾静音 163ms（882ms → 719ms）
+00:03:08.900 [音效引擎] 已预载 E:\DSHgkq\memtest3\音效库\COD_MW3\02_爆头击杀\Killsound_MW3_headshot.wav；触发不读磁盘；已裁掉开头静音 5ms（1157ms → 1152ms）
+00:03:12.121 YOLO 初始化中：模型=E:\DSHgkq\memtest3\models\crosshair.onnx  设备=cuda  阈值=0.70  输入=640  窗口=2/3  冷却=150ms  再武装=120ms  队列=2
+00:03:12.132 YOLO 原生运行库=CUDA  目录=E:\DSHgkq\memtest3\runtime\cuda  配置 执行设备=cuda  说明=配置指定 CUDA，运行库完整
+00:03:12.360 CUDA 显存优化=开（cuDNN 卷积工作区上限 32MB，按需扩容；模型和阈值不变）
+00:03:13.386 YOLO 模型加载成功：E:\DSHgkq\memtest3\models\crosshair.onnx  后端=CUDAExecutionProvider 输入=images 输出=output0 输出形状=1x6x8400（class=0 普通 / class=1 爆头）  预热=911.6ms
+00:03:13.386 YOLO 推理后端=CUDAExecutionProvider；模型=E:\DSHgkq\memtest3\models\crosshair.onnx；阈值=0.70；输入=640；窗口=2/3；冷却=150ms；再武装=120ms；队列=2
+00:03:13.388 YOLO 红叉识别已启用：后端=CUDAExecutionProvider；类别元数据={0: 'crosshair_normal', 1: 'crosshair_headshot'}  生效=yolo（配置设备=cuda，阈值=0.70）
+00:03:18.394 [YOLO] 统计: 入队=913 丢弃=471 推理=440 检出=0 触发=0 队列=2/2 峰值=2 推理ms(avg=11.33 p95=13.72 max=37.05) 排队ms(avg=13.01 p95=17.19) 端到端ms(-) 工作集=962MB 托管堆=9MB
+00:03:21.984 YOLO 空闲卸载：3s 没有前台游戏窗口，已释放模型/显卡后端并回收工作集 958→3MB（检测模型和阈值不变；游戏窗口激活后自动重新加载）
+00:03:23.904 YOLO 初始化中：模型=E:\DSHgkq\memtest3\models\crosshair.onnx  设备=cuda  阈值=0.70  输入=640  窗口=2/3  冷却=150ms  再武装=120ms  队列=2
+00:03:23.905 CUDA 显存优化=开（cuDNN 卷积工作区上限 32MB，按需扩容；模型和阈值不变）
+00:03:24.693 YOLO 模型加载成功：E:\DSHgkq\memtest3\models\crosshair.onnx  后端=CUDAExecutionProvider 输入=images 输出=output0 输出形状=1x6x8400（class=0 普通 / class=1 爆头）  预热=668.2ms
+00:03:24.693 YOLO 推理后端=CUDAExecutionProvider；模型=E:\DSHgkq\memtest3\models\crosshair.onnx；阈值=0.70；输入=640；窗口=2/3；冷却=150ms；再武装=120ms；队列=2
+00:03:24.693 YOLO 红叉识别已启用：后端=CUDAExecutionProvider；类别元数据={0: 'crosshair_normal', 1: 'crosshair_headshot'}  生效=yolo（配置设备=cuda，阈值=0.70）
+00:03:29.703 [YOLO] 统计: 入队=950 丢弃=507 推理=441 检出=0 触发=0 队列=2/2 峰值=2 推理ms(avg=11.33 p95=13.05 max=26.39) 排队ms(avg=11.94 p95=15.27) 端到端ms(-) 工作集=196MB 托管堆=9MB
+00:03:34.136 YOLO 空闲卸载：3s 没有前台游戏窗口，已释放模型/显卡后端并回收工作集 193→1MB（检测模型和阈值不变；游戏窗口激活后自动重新加载）

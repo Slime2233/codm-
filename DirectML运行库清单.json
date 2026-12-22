@@ -1,0 +1,61 @@
+{
+  "path_prefix": "runtime/dml",
+  "directml": "1.15.4",
+  "onnxruntime": "1.22.1",
+  "files": {
+    "concrt140.dll": {
+      "bytes": 367976,
+      "sha256": "7707C325B7CC7A238B6D49113415606095D34B71FD87D9BD0FA02C4996CF0A0E"
+    },
+    "DirectML.dll": {
+      "bytes": 18527776,
+      "sha256": "9C9E6D822561C6C41B90E6994B3E8857CF1D66DBFB1E0C4C799C7C89B4E92DA1"
+    },
+    "msvcp140.dll": {
+      "bytes": 652224,
+      "sha256": "DC1A23807996FA7876A73DF67568E1D447E11C100BDCD55BD93C16102B342264"
+    },
+    "msvcp140_1.dll": {
+      "bytes": 35688,
+      "sha256": "BC62834072E3E2174924D486140E2DC4CAC49F051122146A26373BCEFC7404EE"
+    },
+    "msvcp140_2.dll": {
+      "bytes": 271728,
+      "sha256": "04F59EF26E5B13B0CACF3EB23B4CB31BB6EB6F82D488BB9621787F9FD291A95E"
+    },
+    "msvcp140_atomic_wait.dll": {
+      "bytes": 58816,
+      "sha256": "060D73773FE26183A3EC3BC4DC2E3C0823D64699ABB12A599F8A3793E16E968B"
+    },
+    "msvcp140_codecvt_ids.dll": {
+      "bytes": 31168,
+      "sha256": "A60DAE421C4BC9F027A62096452082B42CC426AD3312C6BA4F3CF68EC9AB4032"
+    },
+    "onnxruntime.dll": {
+      "bytes": 16468024,
+      "sha256": "F722DD91A311B9FA4B7F2341D22C379A72FB7BC5B639DF18B64821F23CDDE14B"
+    },
+    "onnxruntime_providers_shared.dll": {
+      "bytes": 22048,
+      "sha256": "7DE6659E55A0E02A8E7CA94AB2864D0E6EA59ADD87C3E947E8990229AE7F5E3A"
+    },
+    "vccorlib140.dll": {
+      "bytes": 351592,
+      "sha256": "4A4730B1C8651824615496CD3567443A38CE0D5D6882C43169F0C5A99EC9AA83"
+    },
+    "vcruntime140.dll": {
+      "bytes": 176496,
+      "sha256": "79FFF492268D30DD8A9B0D36AD40F9FB1128FE9C94F3B1FB5059F31A38584055"
+    },
+    "vcruntime140_1.dll": {
+      "bytes": 50624,
+      "sha256": "6355AE86DA8AA1AE02ABD22DEC90EF1CF84157EB208312380674DFE056912A47"
+    },
+    "zlibwapi.dll": {
+      "bytes": 89088,
+      "sha256": "1F047FAEC08D9A35C304FB4A7CF13853589359A8F7CBFDD48C5D5807712DCF05"
+    }
+  },
+  "total_bytes": 37103248,
+  "note": "DirectML 原生运行库；适用于支持 DirectX 12 的 NVIDIA/AMD/Intel 显卡。VC++ 运行库也随该目录分发。"
+}

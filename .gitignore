@@ -9,6 +9,8 @@
 /*.dll
 /*.pdb
 /*.lib
+# Native runtime stacks (release/build generated; not committed)
+/runtime/
 
 # --- 本机用户数据 ---
 /config.ini

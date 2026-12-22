@@ -36,3 +36,29 @@ YOLO 后界面精简（2026-12-22）
 - ui_cleanup_c37_*: 最终 exe 的单段 c37 快速回归。
 - ui_cleanup_legacy_applog.txt: 精简界面后 legacy 模式仍可正常触发。
 - final_hashes.json 已更新为新 exe/config 的哈希。
+
+v2.1 通用 GPU 版（2026-12-22，追加）
+- v2.1_gpu_smoke.md: 实际 exe 的 CUDA / DirectML / CPU 启动选择、4 张 test 帧的三后端分类/置信度对比，以及 CUDA_VISIBLE_DEVICES=-1 回退说明。
+- v2.1_final_hashes.json: v2.1.0 的 exe、config、运行库目录与清单哈希。
+- v2.1_build_info.json: v2.1 源码、YOLO 源文件、csproj、exe 与构建脚本的 SHA-256。
+- runtime\cuda 与 runtime\dml 分别提供 CUDA 与 DirectML 原生运行库；根目录不再放 onnxruntime*.dll。
+- 上述 test 30/30、val 22/23、601.3 秒稳定性及界面回放均为 v2.0.0（CUDA）历史数据；v2.1.0 尚未重跑完整 17 段回放，AMD/Intel 的 DirectML 结果待朋友实机反馈。
+
+v2.1.1 低占用模式（2026-12-22，追加）
+- v2.1.1_low_usage.md: 本机 DirectML 下低延迟优先/低占用优先的 5 秒统计对比（约 82fps 对 28fps，队列 2/2 对 0/2），以及 UI 开关即时生效验证。
+- v2.1.1_final_hashes.json: v2.1.1 的 exe、config、运行库清单与关键文件哈希。
+- v2.1.1_build_info.json: v2.1.1 源码、YOLO 源文件、csproj、exe 与构建脚本的 SHA-256。
+- v2.1.1 的新开关只限制 YOLO 推理喂帧；模型、阈值和 2/3 门控不变。Intel Arc B580 上 v2.1.1 的 GPU 占用对比仍待朋友反馈。
+
+v2.1.2 内存优化（2026-12-22，追加）
+- v2.1.2_memory.md: 去除每次推理约 201.6KB 输出张量复制、CUDA cuDNN 工作区/arena 策略和 DirectML memory pattern 关闭的代码说明，以及最终 exe 在强制 CUDA / DirectML 下的 9 秒冒烟测试（各推理约 139 次/5 秒，后端未回退，托管堆约 8–9MB）。
+- v2.1.2_build_info.json: 最终 v2.1.2 源码、YOLO 源文件、csproj、exe 与构建脚本的 SHA-256。
+- v2.1.2_final_hashes.json: v2.1.2 最终 exe、config、plan、模型与运行库清单的哈希。
+- v2.1.2 未改变模型、输入尺寸、阈值、窗口、冷却或低占用开关；尚未在 Intel Arc B580 实机复测，也未重跑完整 17 段回放。
+
+v2.1.3 按需加载与空闲释放（2026-12-22，追加）
+- v2.1.3_memory.md: 无前台游戏时不加载 YOLO/原生运行库、空闲 30 秒后卸载并回收工作集的实现与验证；本机测试使用临时空闲阈值 3 秒和 UnityWndClass 假游戏窗口。
+- v2.1.3_memory_run.txt: 测试日志摘录（无游戏启动、加载、空闲卸载、重新加载）。
+- v2.1.3_build_info.json: 最终 v2.1.3 源码、YOLO 源文件、csproj、exe 与构建脚本的 SHA-256。
+- v2.1.3_final_hashes.json: v2.1.3 最终 exe、config、模型与运行库清单的哈希。
+- 默认 按需加载=1、空闲卸载秒=30；模型、输入、阈值、窗口、冷却、再次武装和低占用开关不变。游戏内 CUDA 工作集仍约 0.9GB，更在意游戏内内存可用 执行设备=dml。未重跑完整 17 段回放，未在 Intel Arc B580 上复测。

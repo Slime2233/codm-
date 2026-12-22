@@ -33,6 +33,7 @@ namespace CrosshairYolo
         private float[] _input;
         private DenseTensor<float> _inputTensor;
         private NamedOnnxValue _inputValue;
+        private NamedOnnxValue[] _inputValues;
         private string _backend;
         private string _backendNotes;
         private string _classNameSummary;
@@ -67,29 +68,47 @@ namespace CrosshairYolo
             _modelPath = modelPath;
             _log = log ?? delegate { };
 
-            string cudaNote = null;
-            bool wantsCuda = !string.Equals(cfg.Device, "cpu", StringComparison.OrdinalIgnoreCase);
-            string[] providers = null;
-            if (wantsCuda)
+            string runtimeStack = OrtNativeRuntime.Select(cfg.Device, _log);
+            string gpuNote = null;
+            bool wantsGpu = !string.Equals(cfg.Device, "cpu", StringComparison.OrdinalIgnoreCase);
+            if (wantsGpu && OrtNativeRuntime.CudaDevicesHiddenOnNvidia())
             {
+                // DirectML can terminate the process in this NVIDIA configuration;
+                // the CPU EP is the safe fallback (and preserves the old behavior of
+                // CUDA_VISIBLE_DEVICES=-1 serving as a "no GPU" test switch).
+                wantsGpu = false;
+                gpuNote = "CUDA_VISIBLE_DEVICES 隐藏了 CUDA；为避免 NVIDIA 环境下 DirectML 异常，本次改用 CPU";
+                _log(gpuNote);
+            }
+            if (wantsGpu)
+            {
+                // One native stack can be loaded per process. If config was changed
+                // from cuda to dml (or back) after startup, keep the loaded stack until
+                // restart; OrtNativeRuntime.Select already logged the pending change.
+                string wantedProvider = runtimeStack == "cuda"
+                    ? OrtNativeRuntime.CudaExecutionProviderName : OrtNativeRuntime.DmlExecutionProviderName;
+
+                string[] providers = null;
                 try { providers = OrtEnv.Instance().GetAvailableProviders(); }
-                catch (Exception ex) { cudaNote = "无法读取可用执行后端：" + Short(ex); }
+                catch (Exception ex) { gpuNote = "无法读取可用执行后端：" + Short(ex); }
                 bool providerListed = false;
                 if (providers != null)
                 {
                     for (int i = 0; i < providers.Length; i++)
-                        if (providers[i].IndexOf("CUDA", StringComparison.OrdinalIgnoreCase) >= 0) providerListed = true;
+                        if (string.Equals(providers[i], wantedProvider, StringComparison.OrdinalIgnoreCase))
+                            providerListed = true;
                 }
-                if (cudaNote == null && !providerListed) cudaNote = "ONNX Runtime 未包含 CUDA ExecutionProvider";
-                if (cudaNote == null)
+                if (gpuNote == null && !providerListed)
+                    gpuNote = "ONNX Runtime 未包含 " + wantedProvider + "（当前原生运行库=" + runtimeStack + "）";
+                if (gpuNote == null)
                 {
                     try
                     {
-                        InitializeBackend(true, "CUDAExecutionProvider");
+                        InitializeBackend(wantedProvider);
                     }
                     catch (Exception ex)
                     {
-                        cudaNote = "CUDA 初始化失败：" + Short(ex);
+                        gpuNote = wantedProvider + " 初始化失败：" + Short(ex);
                         CleanupSession();
                     }
                 }
@@ -98,30 +117,30 @@ namespace CrosshairYolo
             {
                 try
                 {
-                    InitializeBackend(false, "CPUExecutionProvider");
+                    InitializeBackend("CPUExecutionProvider");
                 }
                 catch (Exception ex)
                 {
                     CleanupSession();
-                    throw new YoloInitException("ONNX Runtime 初始化失败（CPU）：" + Short(ex) + (cudaNote != null ? "；" + cudaNote : ""), ex);
+                    throw new YoloInitException("ONNX Runtime 初始化失败（CPU）：" + Short(ex) + (gpuNote != null ? "；" + gpuNote : ""), ex);
                 }
             }
-            _backendNotes = cudaNote ?? "";
+            _backendNotes = gpuNote ?? "";
             _log("YOLO 模型加载成功：" + _modelPath + "  " + _warmupBackend + "  预热=" + _warmupMs.ToString("F1") + "ms"
-                + (_backendNotes.Length > 0 ? "  CUDA说明=" + _backendNotes : ""));
+                + (_backendNotes.Length > 0 ? "  GPU说明=" + _backendNotes : ""));
         }
 
-        private void InitializeBackend(bool cuda, string backendName)
+        private void InitializeBackend(string backendName)
         {
             try
             {
-                _session = CreateSession(cuda);
+                _session = CreateSession(backendName);
                 ValidateModel();
                 _classNameSummary = ReadClassSummary();
-                // Warm up once so CUDA/cuDNN kernels and arenas are allocated
+                // Warm up once so GPU/CPU kernels and arenas are allocated
                 // before the first live frame is timed.
                 Stopwatch sw = Stopwatch.StartNew();
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> warm = _session.Run(new[] { _inputValue }))
+                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> warm = _session.Run(_inputValues))
                 {
                     for (int i = 0; i < warm.Count; i++) { }
                 }
@@ -145,7 +164,7 @@ namespace CrosshairYolo
             _session = null;
             try { if (_sessionOptions != null) { _sessionOptions.Dispose(); } } catch { }
             _sessionOptions = null;
-            _inputValue = null; _inputTensor = null; _input = null;
+            _inputValue = null; _inputValues = null; _inputTensor = null; _input = null;
             _inputDims = null; _outputDims = null;
         }
 
@@ -172,15 +191,43 @@ namespace CrosshairYolo
             return so;
         }
 
-        private InferenceSession CreateSession(bool cuda)
+        private InferenceSession CreateSession(string executionProvider)
         {
             SessionOptions so = CreateSessionOptions();
             _sessionOptions = so;
-            if (cuda)
+            if (string.Equals(executionProvider, OrtNativeRuntime.CudaExecutionProviderName, StringComparison.OrdinalIgnoreCase))
             {
-                // Prefer the CUDA EP; device 0. If CUDA/cuDNN DLLs are missing the
+                // Prefer CUDA device 0. If CUDA/cuDNN DLLs are missing the
                 // constructor or this call throws and the caller retries on CPU.
-                so.AppendExecutionProvider_CUDA(0);
+                if (_cfg.CudaMemoryOptimized)
+                {
+                    // Quality-neutral memory limits: cap cuDNN's per-conv workspace
+                    // to 32 MB instead of its maximum (which can reach several GB),
+                    // and grow the CUDA arena only by the amount actually requested.
+                    using (OrtCUDAProviderOptions cudaOptions = new OrtCUDAProviderOptions())
+                    {
+                        cudaOptions.UpdateOptions(new Dictionary<string, string>
+                        {
+                            { "cudnn_conv_use_max_workspace", "0" },
+                            { "arena_extend_strategy", "kSameAsRequested" }
+                        });
+                        so.AppendExecutionProvider_CUDA(cudaOptions);
+                    }
+                    _log("CUDA 显存优化=开（cuDNN 卷积工作区上限 32MB，按需扩容；模型和阈值不变）");
+                }
+                else
+                {
+                    _log("CUDA 显存优化=关（使用 ORT 默认显存策略）");
+                    so.AppendExecutionProvider_CUDA(0);
+                }
+            }
+            else if (string.Equals(executionProvider, OrtNativeRuntime.DmlExecutionProviderName, StringComparison.OrdinalIgnoreCase))
+            {
+                // The DirectML native runtime also contains the CPU EP. A DML
+                // initialization failure is handled by the same CPU fallback.
+                // DirectML does not use memory-pattern / parallel execution features.
+                so.EnableMemoryPattern = false;
+                so.AppendExecutionProvider_DML(0);
             }
             return new InferenceSession(_modelPath, so);
         }
@@ -228,6 +275,7 @@ namespace CrosshairYolo
             _input = new float[3 * _cfg.InputSize * _cfg.InputSize];
             _inputTensor = new DenseTensor<float>(_input, new[] { 1, 3, _cfg.InputSize, _cfg.InputSize });
             _inputValue = NamedOnnxValue.CreateFromTensor(_inputName, _inputTensor);
+            _inputValues = new[] { _inputValue };
         }
 
         private static int ExpectedAnchors(int size)
@@ -267,10 +315,16 @@ namespace CrosshairYolo
 
             Preprocess(frame);
             CrosshairDetection result;
-            using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> values = _session.Run(new[] { _inputValue }))
+            using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> values = _session.Run(_inputValues))
             {
                 if (values == null || values.Count != 1) throw new InvalidOperationException("YOLO 推理没有返回唯一输出");
-                DenseTensor<float> output = values[0].AsTensor<float>().ToDenseTensor();
+                // Run() already hands back a DenseTensor over the native output. Reading
+                // it directly avoids ToDenseTensor()'s ~200 KB clone into the LOH on
+                // every inference. The tensor stays valid until this using block exits,
+                // and Decode copies only the few scalars it actually needs.
+                Tensor<float> tensor = values[0].AsTensor<float>();
+                DenseTensor<float> output = tensor as DenseTensor<float>;
+                if (output == null) output = tensor.ToDenseTensor();
                 result = Decode(output, frame);
             }
             return result;

@@ -1,0 +1,5 @@
+﻿before-game WS=43MB Private=32MB
+first-game WS=962MB Private=1725MB
+after-idle-1 WS=6MB Private=1626MB
+second-game WS=195MB Private=1784MB
+after-idle-2 WS=6MB Private=1646MB

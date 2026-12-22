@@ -59,6 +59,8 @@ namespace CrosshairYolo
         private volatile bool _gateResetPending;
         private volatile bool _lastDetected;
         private long _sequence;
+        private long _lastAcceptedCaptureTicks;
+        private int _lastAcceptedGeneration = -1;
 
         public int Epoch { get { return _epoch; } }
         public int State { get { return _state; } }
@@ -132,6 +134,16 @@ namespace CrosshairYolo
         {
             if (_stopRequested || _state != StateReady || capture == null) return false;
             if (roi.Width <= 0 || roi.Height <= 0) return false;
+            // Low-usage mode deliberately drops capture frames before the queue.
+            // Returning true here means "handled, intentionally skipped" so the
+            // capture loop does not report this as an enqueue failure.
+            if (_cfg.LowUsageMode)
+            {
+                long minInterval = Stopwatch.Frequency / YoloConfig.LowUsageMaxFps;
+                if (generation == _lastAcceptedGeneration &&
+                    captureTicks - _lastAcceptedCaptureTicks < minInterval)
+                    return true;
+            }
             int bytes = checked(roi.Width * roi.Height * 3);
             YoloFrameSlot slot = _queue.Acquire(bytes);
             if (slot == null) return false;
@@ -167,7 +179,13 @@ namespace CrosshairYolo
                 _queue.Release(slot);
                 return false;
             }
-            return _queue.Publish(slot);
+            bool published = _queue.Publish(slot);
+            if (published)
+            {
+                _lastAcceptedCaptureTicks = captureTicks;
+                _lastAcceptedGeneration = generation;
+            }
+            return published;
         }
 
         private void Worker()

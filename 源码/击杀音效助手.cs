@@ -57,9 +57,12 @@ static class Program
         bool automaticStartup = Array.IndexOf(args, StartupRegistration.LaunchArgument) >= 0;
         bool startInTray = Array.IndexOf(args, "--tray") >= 0;
         bool adminRestart = Array.IndexOf(args, "--adminrestart") >= 0;
+        // A --test run must be possible while the user's normal instance is open.
+        string instanceMutexName = Array.IndexOf(args, "--test") >= 0
+            ? "CODM_KillSoundHelper_OnlyOne_Test" : "CODM_KillSoundHelper_OnlyOne";
         bool createdNew = false;
         Mutex mtx;
-        try { mtx = new Mutex(true, "CODM_KillSoundHelper_OnlyOne", out createdNew); }
+        try { mtx = new Mutex(true, instanceMutexName, out createdNew); }
         catch (UnauthorizedAccessException)
         {
             if (automaticStartup) return;
@@ -72,7 +75,7 @@ static class Program
             {
                 Thread.Sleep(100);
                 try { mtx.Dispose(); } catch { }
-                mtx = new Mutex(true, "CODM_KillSoundHelper_OnlyOne", out createdNew);
+                mtx = new Mutex(true, instanceMutexName, out createdNew);
             }
         }
         if (!createdNew)
@@ -2010,6 +2013,7 @@ sealed partial class KillSoundApp : Form
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int retLen, IntPtr hwnd);
     [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms);
+    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
     delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
@@ -2103,6 +2107,7 @@ sealed partial class KillSoundApp : Form
     // ==================== 运行状态 ====================
     volatile bool enabled = true;
     bool testMode = false, showBoxOnStart = false;
+    int testModeSeconds = 10;
     System.Windows.Forms.Timer timer;
     NotifyIcon tray;
     OverlayForm overlay;
@@ -2176,9 +2181,12 @@ sealed partial class KillSoundApp : Form
     readonly object yoloLifecycleLock = new object();
     volatile int yoloMarkerMode = 0;        // 0=legacy/已回退, 1=初始化中(暂停红叉通道), 2=YOLO生效
     volatile YoloMarkerPipeline yoloPipeline;
+    volatile string yoloBackendLabel = "";
     volatile int yoloEpoch = 0;
     long yoloCaptureTicks = 0;
     int yoloLastWarnAt = 0;
+    int yoloLastGameActiveAt = 0;
+    System.Windows.Forms.Timer yoloMemoryTimer;
 
     // 击杀栏状态机
     readonly bool[] slotGold = new bool[3], slotOccupied = new bool[3];
@@ -2243,7 +2251,7 @@ sealed partial class KillSoundApp : Form
     // 页 1 识别
     MhCard cardMode, cardSwitches, cardResp, cardWindow;
     MhModeTiles tilesMode;
-    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowSwitchShift, rowSwitchRedEnhance, rowForeground, rowNudgeMark;
+    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowSwitchShift, rowSwitchRedEnhance, rowForeground, rowLowUsage, rowNudgeMark;
     MhSegmented segSample;
     MhSliderRow sldConfirm, sldRearm, sldPair, sldDualCd;
     MhButton btnResetState, btnResetRecognize;
@@ -2282,6 +2290,12 @@ sealed partial class KillSoundApp : Form
     {
         startupArgs = args ?? new string[0];
         testMode = Array.IndexOf(startupArgs, "--test") >= 0;
+        for (int ai = 0; ai < startupArgs.Length; ai++)
+        {
+            if (startupArgs[ai] == null || !startupArgs[ai].StartsWith("--test-seconds=", StringComparison.Ordinal)) continue;
+            int ts;
+            if (int.TryParse(startupArgs[ai].Substring("--test-seconds=".Length), out ts)) testModeSeconds = Math.Max(1, Math.Min(3600, ts));
+        }
         showBoxOnStart = Array.IndexOf(startupArgs, "--box") >= 0;
         cfgPath = Path.Combine(Application.StartupPath, "config.ini");
         schemesPath = Path.Combine(Application.StartupPath, "方案.ini");
@@ -2331,6 +2345,10 @@ sealed partial class KillSoundApp : Form
         timer.Tick += OnTick;
         timer.Start();
         try { timeBeginPeriod(1); } catch { }
+        yoloMemoryTimer = new System.Windows.Forms.Timer();
+        yoloMemoryTimer.Interval = 400;
+        yoloMemoryTimer.Tick += delegate { YoloMemoryMaintenance(); };
+        yoloMemoryTimer.Start();
         ConfigureYoloRuntime();
         StartMarkerThread();
         StartNudgePoll();
@@ -3816,6 +3834,7 @@ sealed partial class KillSoundApp : Form
         if (toast != null) { try { toast.HideNow(); toast.Dispose(); } catch { } toast = null; }
         if (mpKillPlayer != null) { try { mpKillPlayer.Dispose(); } catch { } mpKillPlayer = null; }
         try { if (libraryPoll != null) { libraryPoll.Stop(); libraryPoll.Dispose(); libraryPoll = null; } } catch { }
+        try { if (yoloMemoryTimer != null) { yoloMemoryTimer.Stop(); yoloMemoryTimer.Dispose(); yoloMemoryTimer = null; } } catch { }
         try { wavCache.Dispose(); } catch { }
         Log("退出程序  本次共判定击杀 " + killCount + " 次（其中爆头 " + headshotCount + " 次）");
         FlushLog();
@@ -3989,13 +4008,14 @@ sealed partial class KillSoundApp : Form
     // 识别页「恢复默认」：只重置判定方式、检测开关、响应时序
     void ResetRecognizeDefaults()
     {
-        using (MhConfirmDialog dlg = new MhConfirmDialog("恢复识别默认设置", "将把判定方式、检测开关、响应时序恢复为默认值（准星击杀标记 / 启用声音 / 采样 6ms / 确认 1 帧 / 再武装 120ms / 配对 500ms）。不影响音效文件、音量与校准参数。", "恢复默认", false))
+        using (MhConfirmDialog dlg = new MhConfirmDialog("恢复识别默认设置", "将把判定方式、检测开关、响应时序恢复为默认值（准星击杀标记 / 启用声音 / 采样 6ms / 确认 1 帧 / 再武装 120ms / 配对 500ms / 推理低延迟优先）。不影响音效文件、音量与校准参数。", "恢复默认", false))
         {
             dlg.StartPosition = FormStartPosition.Manual;
             dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
         }
         killMethod = 0; soundEnabled = true; shiftDetectEnabled = false; mpForegroundOnly = true;
+        if (yoloCfg != null) yoloCfg.LowUsageMode = false;
         markSampleMs = 6; markConfirm = 1; markRearmMs = 120; dualPairMs = 500; dualCooldownMs = 150;
         SetBoxes(false);
         SetOverlay(false);
@@ -4003,7 +4023,7 @@ sealed partial class KillSoundApp : Form
         ResetDetectionState();
         WriteConfig();
         SyncUiFromConfig();
-        Log("识别设置已恢复默认（判定=准星击杀标记，采样=6ms，确认=1帧，再武装=120ms，配对窗口=500ms）");
+        Log("识别设置已恢复默认（判定=准星击杀标记，采样=6ms，确认=1帧，再武装=120ms，配对窗口=500ms，推理=低延迟优先）");
         FlushLog();
         ShowToast("识别设置已恢复默认", Mh.GRefresh);
     }
@@ -4502,16 +4522,20 @@ partial class KillSoundApp
         rowSwitchBoxes = new MhToggleRow { Title = "显示检测框", Desc = "", Glyph = Mh.G(Mh.GTarget) };
         rowSwitchOverlay = new MhToggleRow { Title = "小状态条", Desc = "", Glyph = Mh.G(Mh.GMonitor) };
         rowForeground = new MhToggleRow { Title = "仅游戏前台检测", Desc = "", Glyph = Mh.G(Mh.GGame) };
+        rowLowUsage = new MhToggleRow { Title = "低占用优先", Desc = "开：YOLO 限 30fps；关：低延迟优先", Glyph = Mh.G(Mh.GPulse) };
         tip.SetToolTip(rowSwitchSound, "关闭后只识别不播放（静音）");
         tip.SetToolTip(rowSwitchBoxes, "显示 YOLO 检测区域（点击穿透）；legacy 回退时显示旧版检测框");
         tip.SetToolTip(rowSwitchOverlay, "左上角半透明状态条：击杀数 / 爆头数 / 耗时");
         tip.SetToolTip(rowForeground, "仅当 UnityWndClass 游戏窗口在前台时识别；切出游戏自动暂停");
+        tip.SetToolTip(rowLowUsage, "开：YOLO 最多 30fps，降低显卡占用，触发确认略慢；关：不限推理帧率，低延迟优先。切换立即生效。");
         cardSwitches.Controls.Add(rowSwitchSound); cardSwitches.Controls.Add(rowSwitchBoxes);
         cardSwitches.Controls.Add(rowSwitchOverlay); cardSwitches.Controls.Add(rowForeground);
+        cardSwitches.Controls.Add(rowLowUsage);
         rowSwitchSound.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; soundEnabled = rowSwitchSound.Checked; Log(soundEnabled ? "已启用声音" : "已关闭声音"); WriteConfig(); ShowToast(soundEnabled ? "已启用声音" : "已静音（只识别不播放）", soundEnabled ? Mh.GVolume : Mh.GMute); };
         rowSwitchBoxes.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetBoxes(rowSwitchBoxes.Checked); ShowToast(rowSwitchBoxes.Checked ? "已显示检测框" : "已隐藏检测框", Mh.GTarget); };
         rowSwitchOverlay.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetOverlay(rowSwitchOverlay.Checked); };
         rowForeground.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; OnAdvancedChanged(); };
+        rowLowUsage.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; ApplyLowUsageModeFromUi(rowLowUsage.Checked); };
 
         cardResp = NewCard(page, "抓屏响应");
         lblPresetTitle = Lbl(cardResp, "抓屏间隔", Mh.Text, Mh.F105B);
@@ -4669,7 +4693,7 @@ partial class KillSoundApp
 
         cardAbout = NewCard(page, "关于");
         lblAboutName = Lbl(cardAbout, "CODM 击杀音效助手", Mh.Text, Mh.F15B);
-        lblAboutVer = Lbl(cardAbout, "v2 YOLO 精简优化版 · M HUB 风格界面", Mh.Muted, Mh.F9);
+        lblAboutVer = Lbl(cardAbout, "v2.1.3 通用 GPU 版 · YOLO 精简优化版 · M HUB 风格界面", Mh.Muted, Mh.F9);
         lblAboutHint = Lbl(cardAbout, "只保留击杀音效与爆头音效：截屏识别 + 低延迟播放，不注入游戏、不读内存。\r\n关闭窗口会缩到托盘继续检测，双击托盘图标可重新打开。", Mh.Muted, Mh.F9, true);
     }
 
@@ -4776,12 +4800,12 @@ partial class KillSoundApp
     void LayoutRecognizePage(int pw)
     {
         int gap = 14, colW = (pw - gap) / 2, rightX = colW + gap, rightW = pw - colW - gap;
-        cardSwitches.SetBounds(0, 0, colW, 326);
+        cardSwitches.SetBounds(0, 0, colW, 386);
         cardResp.SetBounds(rightX, 0, rightW, 182);
         cardYoloInfo.SetBounds(rightX, 196, rightW, 144);
 
         int w = colW - 52, rw = rightW - 52;
-        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground };
+        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage };
         for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(26, 64 + i * 60, w, 52);
 
         lblPresetTitle.SetBounds(26, 54, rw, 20);
@@ -4988,6 +5012,7 @@ partial class KillSoundApp
             if (rowSwitchBoxes != null) rowSwitchBoxes.SetChecked(calBoxesShown, false);
             if (rowSwitchOverlay != null) rowSwitchOverlay.SetChecked(overlay != null && !overlay.IsDisposed && overlay.Visible, false);
             if (rowForeground != null) rowForeground.SetChecked(mpForegroundOnly, false);
+            if (rowLowUsage != null) rowLowUsage.SetChecked(yoloCfg != null && yoloCfg.LowUsageMode, false);
             if (segSample != null) segSample.SetSelected(NearestSamplePreset(markSampleMs), false);
             if (stRoiW != null)
             {
@@ -5049,9 +5074,49 @@ partial class KillSoundApp
 
     string EngineUiLabel()
     {
-        if (yoloMarkerMode == 2) return "YOLO 红叉";
-        if (yoloMarkerMode == 1) return "YOLO 初始化中";
+        if (yoloMarkerMode == 2)
+        {
+            string backend = yoloBackendLabel;
+            return string.IsNullOrEmpty(backend) ? "YOLO 红叉" : "YOLO 红叉 · " + backend;
+        }
+        if (yoloMarkerMode == 1)
+            return (yoloCfg != null && yoloCfg.IsYolo && yoloCfg.LazyLoad && yoloPipeline == null)
+                ? "YOLO 按需加载（等待游戏）" : "YOLO 初始化中";
         return (yoloCfg != null && yoloCfg.IsYolo) ? "legacy 回退" : "legacy 红叉";
+    }
+
+    static string YoloModeText(YoloConfig cfg)
+    {
+        return cfg != null && cfg.LowUsageMode
+            ? "低占用优先（YOLO 最高 " + YoloConfig.LowUsageMaxFps + "fps）"
+            : "低延迟优先（不限推理帧率）";
+    }
+
+    void ApplyLowUsageModeFromUi(bool lowUsage)
+    {
+        if (yoloCfg == null) yoloCfg = new YoloConfig();
+        if (yoloCfg.LowUsageMode == lowUsage) return;
+        yoloCfg.LowUsageMode = lowUsage;
+        WriteConfig();
+        ResetDetectionState();
+        Log("YOLO 推理模式已切换：" + YoloModeText(yoloCfg));
+        UpdateTopStatus();
+        FlushLog();
+        ShowToast(lowUsage ? "已切换为低占用优先（YOLO 限30fps）" : "已切换为低延迟优先（不限帧率）",
+            lowUsage ? Mh.GPulse : Mh.GTarget);
+    }
+
+    static string YoloBackendShortLabel(string backendSummary)
+    {
+        if (string.IsNullOrEmpty(backendSummary)) return "";
+        string s = backendSummary.Trim();
+        int cut = s.IndexOf('（');
+        if (cut < 0) cut = s.IndexOf('(');
+        if (cut >= 0) s = s.Substring(0, cut).Trim();
+        if (s.StartsWith("DmlExecutionProvider", StringComparison.OrdinalIgnoreCase)) return "DirectML";
+        if (s.StartsWith("CUDAExecutionProvider", StringComparison.OrdinalIgnoreCase)) return "CUDA";
+        if (s.StartsWith("CPUExecutionProvider", StringComparison.OrdinalIgnoreCase)) return "CPU";
+        return "";
     }
 
     void UpdateTopStatus()
@@ -5067,7 +5132,7 @@ partial class KillSoundApp
                 + " · 窗口 " + yoloCfg.Hits + "/" + yoloCfg.Window
                 + " · 队列 " + yoloCfg.QueueCapacity + "\r\n"
                 + "冷却 " + yoloCfg.CooldownMs + "ms · 再武装 " + yoloCfg.RearmMs + "ms\r\n"
-                + "参数在 config.ini 的 [准星YOLO] 中修改";
+                + "推理模式：" + YoloModeText(yoloCfg);
             if (lblYoloInfo.Text != txt) lblYoloInfo.Text = txt;
         }
         if (lblRoiInfo != null && yoloCfg != null)
@@ -5495,7 +5560,9 @@ partial class KillSoundApp
     string EffectiveYoloText()
     {
         if (yoloMarkerMode == 2) return "yolo";
-        if (yoloMarkerMode == 1) return "yolo(初始化中)";
+        if (yoloMarkerMode == 1)
+            return (yoloCfg != null && yoloCfg.IsYolo && yoloCfg.LazyLoad && yoloPipeline == null)
+                ? "yolo(按需加载)" : "yolo(初始化中)";
         return (yoloCfg != null && yoloCfg.IsYolo) ? "legacy(回退)" : "legacy";
     }
 
@@ -5505,6 +5572,7 @@ partial class KillSoundApp
         {
             int epoch = ++yoloEpoch;
             yoloMarkerMode = 1; // pause the marker channel while the runtime is swapped
+            yoloBackendLabel = "";
             YoloMarkerPipeline old = yoloPipeline;
             yoloPipeline = null;
             if (old != null)
@@ -5519,6 +5587,17 @@ partial class KillSoundApp
             {
                 yoloMarkerMode = 0;
                 if (old != null) Log("识别引擎=legacy，YOLO 已停用");
+                return;
+            }
+            if (yoloCfg.LazyLoad && !MultiplayerAllowed())
+            {
+                // Do not preload the model or the CUDA/DirectML runtime while there is
+                // no foreground game window. The maintenance timer loads it on demand.
+                yoloMarkerMode = 1;
+                yoloBackendLabel = "";
+                yoloLastGameActiveAt = 0;
+                YoloLog("YOLO 按需加载：当前没有前台游戏窗口，模型和显卡后端暂不加载（游戏窗口激活后自动加载；按需加载=0 可关闭）");
+                try { UpdateTopStatus(); } catch { }
                 return;
             }
             string full;
@@ -5548,29 +5627,111 @@ partial class KillSoundApp
             }
             yoloPipeline = p;
             yoloMarkerMode = 1;
+            yoloLastGameActiveAt = Environment.TickCount;
             Log("YOLO 初始化中：模型=" + full + "  设备=" + yoloCfg.Device + "  阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00") + "  输入=" + yoloCfg.InputSize + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再武装=" + yoloCfg.RearmMs + "ms  队列=" + yoloCfg.QueueCapacity);
             p.Start();
         }
     }
 
+    void YoloMemoryMaintenance()
+    {
+        if (cfgReloading || yoloCfg == null || !yoloCfg.IsYolo || !yoloCfg.LazyLoad) return;
+        if (yoloMarkerMode == 0) return; // YOLO failed and legacy 回退正在工作，不改动引擎状态
+        bool gameActive = false;
+        try { gameActive = enabled && MultiplayerAllowed(); }
+        catch { return; }
+        if (gameActive)
+        {
+            yoloLastGameActiveAt = Environment.TickCount;
+            if (yoloPipeline == null && yoloMarkerMode == 1)
+            {
+                // The foreground game window just appeared (or returned after idle):
+                // build the YOLO pipeline/session now.
+                try { ConfigureYoloRuntime(); }
+                catch (Exception ex) { YoloLog("⚠ YOLO 按需加载失败：" + ex.Message); }
+            }
+            return;
+        }
+        if (yoloPipeline == null) return;
+        int idleSeconds = yoloCfg.IdleUnloadSeconds;
+        if (idleSeconds <= 0) return;
+        int last = yoloLastGameActiveAt;
+        if (last == 0) { yoloLastGameActiveAt = Environment.TickCount; return; }
+        if (unchecked(Environment.TickCount - last) < idleSeconds * 1000) return;
+        SuspendYoloRuntimeForIdle();
+    }
+
+    void SuspendYoloRuntimeForIdle()
+    {
+        long wsBefore = 0, wsAfter = 0;
+        int idleSeconds = yoloCfg != null ? yoloCfg.IdleUnloadSeconds : 0;
+        try { using (System.Diagnostics.Process proc = System.Diagnostics.Process.GetCurrentProcess()) wsBefore = proc.WorkingSet64 / (1024 * 1024); } catch { }
+        try
+        {
+            if (enabled && MultiplayerAllowed())
+            {
+                yoloLastGameActiveAt = Environment.TickCount;
+                return;
+            }
+        }
+        catch { return; }
+        lock (yoloLifecycleLock)
+        {
+            if (yoloCfg == null || !yoloCfg.IsYolo || !yoloCfg.LazyLoad) return;
+            if (yoloPipeline == null || yoloMarkerMode == 0) return;
+            ++yoloEpoch;
+            yoloMarkerMode = 1;
+            yoloBackendLabel = "";
+            YoloMarkerPipeline old = yoloPipeline;
+            yoloPipeline = null;
+            if (old != null)
+            {
+                try { old.Stop(); }
+                catch (Exception ex) { YoloLog("⚠ 停止 YOLO（空闲释放）异常：" + ex.Message); }
+            }
+            markShown = false;
+            yoloLastGameActiveAt = 0;
+        }
+        try { GC.Collect(2, GCCollectionMode.Forced, true, true); } catch { }
+        try
+        {
+            using (System.Diagnostics.Process proc = System.Diagnostics.Process.GetCurrentProcess())
+            {
+                SetProcessWorkingSetSize(proc.Handle, new IntPtr(-1), new IntPtr(-1));
+                wsAfter = proc.WorkingSet64 / (1024 * 1024);
+            }
+        }
+        catch { }
+        YoloLog("YOLO 空闲卸载：" + idleSeconds + "s 没有前台游戏窗口，已释放模型/显卡后端并回收工作集 " + wsBefore + "→" + wsAfter + "MB（检测模型和阈值不变；游戏窗口激活后自动重新加载）");
+        try { UpdateTopStatus(); } catch { }
+    }
+
     void OnYoloReady(int epoch, string backendSummary)
     {
         if (epoch != yoloEpoch) return;
+        yoloBackendLabel = YoloBackendShortLabel(backendSummary);
         yoloMarkerMode = 2;
         YoloLog("YOLO 红叉识别已启用：后端=" + backendSummary + "  生效=yolo（配置设备=" + yoloCfg.Device + "，阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00") + "）");
+        try
+        {
+            if (IsHandleCreated && !IsDisposed)
+                BeginInvoke((MethodInvoker)delegate { UpdateTopStatus(); });
+        }
+        catch { }
     }
 
     void OnYoloFailed(int epoch, string message)
     {
         if (epoch != yoloEpoch) return;
         yoloMarkerMode = 0;
+        yoloBackendLabel = "";
         mpNeedsBaseline = true;
         YoloLog("⚠ YOLO 不可用：" + message);
         YoloLog("⚠ 已自动回退到 legacy 准星识别（仅本次运行；配置仍为 引擎=" + (yoloCfg != null ? yoloCfg.Engine : "?") + "，修正模型/运行库后重载配置或重启程序即可重试）");
         try
         {
             if (IsHandleCreated && !IsDisposed)
-                BeginInvoke((MethodInvoker)delegate { if (uiReady) ShowToast("YOLO 不可用，已回退旧识别", Mh.GWarn); });
+                BeginInvoke((MethodInvoker)delegate { UpdateTopStatus(); if (uiReady) ShowToast("YOLO 不可用，已回退旧识别", Mh.GWarn); });
         }
         catch { }
     }
@@ -5608,9 +5769,12 @@ partial class KillSoundApp
         Log("识别引擎配置：" + yoloCfg.Engine + "（当前生效 " + EffectiveYoloText() + "）  模型=" + model);
         if (!yoloCfg.IsYolo) { Log("YOLO 未启用：识别引擎=legacy（红叉走旧算法）"); return; }
         Rectangle yr = YoloRoiRect();
-        Log("YOLO 配置：设备=" + yoloCfg.Device + "（auto=先CUDA后CPU）  置信度阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00")
+        Log("YOLO 配置：设备=" + yoloCfg.Device + "（auto=优先CUDA，其次DirectML，失败回退CPU）  置信度阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00")
             + "  输入尺寸=" + yoloCfg.InputSize + "x" + yoloCfg.InputSize
-            + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再次武装=" + yoloCfg.RearmMs + "ms  队列容量=" + yoloCfg.QueueCapacity);
+            + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再次武装=" + yoloCfg.RearmMs + "ms  队列容量=" + yoloCfg.QueueCapacity
+            + "  推理模式=" + YoloModeText(yoloCfg)
+            + "  CUDA显存优化=" + (yoloCfg.CudaMemoryOptimized ? "开" : "关")
+            + "  按需加载=" + (yoloCfg.LazyLoad ? ("开(" + yoloCfg.IdleUnloadSeconds + "s)") : "关"));
         Log("YOLO ROI：参考 偏移=(" + yoloCfg.RoiOffsetX + "," + yoloCfg.RoiOffsetY + ") 尺寸=" + yoloCfg.RoiWidth + "×" + yoloCfg.RoiHeight
             + "（2560×1440 基准）→ 实际框=(" + yr.X + "," + yr.Y + ") " + yr.Width + "×" + yr.Height + "；检测器内不再裁剪");
     }
@@ -6409,7 +6573,7 @@ partial class KillSoundApp
         // 打开动画期间暂停界面线程的检测/状态刷新，把帧预算全部留给动画（检测线程与音频不受影响）
         if (launchOverlay != null)
         {
-            if (testMode && (DateTime.Now - started).TotalSeconds > 10)
+            if (testMode && (DateTime.Now - started).TotalSeconds > testModeSeconds)
             {
                 Log("测试结束 击杀=" + killCount + " 爆头=" + headshotCount);
                 FlushLog();
@@ -6434,7 +6598,7 @@ partial class KillSoundApp
             }
             catch { }
         }
-        if (testMode && (DateTime.Now - started).TotalSeconds > 10)
+        if (testMode && (DateTime.Now - started).TotalSeconds > testModeSeconds)
         {
             Log("测试结束 击杀=" + killCount + " 爆头=" + headshotCount);
             FlushLog();

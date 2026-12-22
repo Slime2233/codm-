@@ -14,7 +14,7 @@ namespace CrosshairYolo
     {
         public string Engine = "yolo";                 // yolo | legacy
         public string ModelPath = @"models\crosshair.onnx";
-        public string Device = "auto";                 // auto | cuda | cpu
+        public string Device = "auto";                 // auto | cuda | dml | cpu
         public float ConfidenceThreshold = 0.45f;
         public int InputSize = 640;
         public int RoiWidth = 480;
@@ -26,7 +26,18 @@ namespace CrosshairYolo
         public int CooldownMs = 150;
         public int RearmMs = 120;
         public int QueueCapacity = 2;
+        // false = low-latency (unlimited inference rate); true = low-usage (cap inference to LowUsageMaxFps).
+        public volatile bool LowUsageMode = false;
+        // true = keep cuDNN's convolution workspace at 32 MB and grow the CUDA arena
+        // only as requested. Detection model, inputs and thresholds are unchanged.
+        public bool CudaMemoryOptimized = true;
+        // true = keep the YOLO session/GPU backend unloaded while no game window is
+        // active, and release it again after IdleUnloadSeconds without a game window.
+        // The model, input, thresholds and gate are unchanged; only load timing changes.
+        public bool LazyLoad = true;
+        public int IdleUnloadSeconds = 30;
 
+        public const int LowUsageMaxFps = 30;
         public const string SectionName = "准星YOLO";
 
         public bool IsYolo { get { return string.Equals(Engine, "yolo", StringComparison.OrdinalIgnoreCase); } }
@@ -67,6 +78,8 @@ namespace CrosshairYolo
                     case "执行设备":
                         if (val.IndexOf("cpu", StringComparison.OrdinalIgnoreCase) >= 0) c.Device = "cpu";
                         else if (val.IndexOf("cuda", StringComparison.OrdinalIgnoreCase) >= 0) c.Device = "cuda";
+                        else if (val.IndexOf("dml", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 val.IndexOf("directml", StringComparison.OrdinalIgnoreCase) >= 0) c.Device = "dml";
                         else c.Device = "auto";
                         break;
                     case "置信度阈值":
@@ -82,6 +95,20 @@ namespace CrosshairYolo
                     case "冷却毫秒": if (int.TryParse(val, out iv)) c.CooldownMs = iv; break;
                     case "再次武装毫秒": if (int.TryParse(val, out iv)) c.RearmMs = iv; break;
                     case "队列容量": if (int.TryParse(val, out iv)) c.QueueCapacity = iv; break;
+                    case "低占用模式":
+                        c.LowUsageMode = val == "1" || val.IndexOf("低占用", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                         val.Equals("true", StringComparison.OrdinalIgnoreCase) || val.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                                         val.IndexOf("省", StringComparison.OrdinalIgnoreCase) >= 0;
+                        break;
+                    case "CUDA内存优化":
+                        c.CudaMemoryOptimized = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+                                                  val.Equals("off", StringComparison.OrdinalIgnoreCase) || val.IndexOf("关", StringComparison.OrdinalIgnoreCase) >= 0);
+                        break;
+                    case "按需加载":
+                        c.LazyLoad = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+                                       val.Equals("off", StringComparison.OrdinalIgnoreCase) || val.IndexOf("关", StringComparison.OrdinalIgnoreCase) >= 0);
+                        break;
+                    case "空闲卸载秒": if (int.TryParse(val, out iv)) c.IdleUnloadSeconds = iv; break;
                 }
             }
             c.Normalize();
@@ -93,7 +120,9 @@ namespace CrosshairYolo
             Engine = string.Equals(Engine, "legacy", StringComparison.OrdinalIgnoreCase) ? "legacy" : "yolo";
             if (string.IsNullOrEmpty(ModelPath)) ModelPath = @"models\crosshair.onnx";
             Device = string.Equals(Device, "cpu", StringComparison.OrdinalIgnoreCase) ? "cpu" :
-                     string.Equals(Device, "cuda", StringComparison.OrdinalIgnoreCase) ? "cuda" : "auto";
+                     string.Equals(Device, "cuda", StringComparison.OrdinalIgnoreCase) ? "cuda" :
+                     (string.Equals(Device, "dml", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(Device, "directml", StringComparison.OrdinalIgnoreCase)) ? "dml" : "auto";
             if (float.IsNaN(ConfidenceThreshold) || float.IsInfinity(ConfidenceThreshold)) ConfidenceThreshold = 0.45f;
             if (ConfidenceThreshold < 0.01f) ConfidenceThreshold = 0.01f;
             if (ConfidenceThreshold > 0.99f) ConfidenceThreshold = 0.99f;
@@ -109,6 +138,7 @@ namespace CrosshairYolo
             CooldownMs = Clamp(CooldownMs, 0, 5000);
             RearmMs = Clamp(RearmMs, 0, 5000);
             QueueCapacity = Clamp(QueueCapacity, 1, 8);
+            IdleUnloadSeconds = Clamp(IdleUnloadSeconds, 0, 86400);
         }
 
         public string ResolveModelPath(string appDirectory)
@@ -128,7 +158,8 @@ namespace CrosshairYolo
             sb.AppendLine("引擎=" + Engine);
             sb.AppendLine("# ONNX 模型路径；相对路径以程序目录为基准");
             sb.AppendLine("模型路径=" + ModelPath);
-            sb.AppendLine("# auto=先尝试 CUDA，失败退回 CPU；也可强制 cuda / cpu");
+            sb.AppendLine("# auto=优先 CUDA；无可用 CUDA 时用 DirectML，均不可用则回退 CPU；也可指定 cuda / dml / cpu");
+            sb.AppendLine("# 运行中修改执行设备后，需重启程序才能切换原生运行库；后端实际选用结果见运行日志和顶栏");
             sb.AppendLine("执行设备=" + Device);
             sb.AppendLine("置信度阈值=" + ConfidenceThreshold.ToString("0.00", CultureInfo.InvariantCulture));
             sb.AppendLine("输入尺寸=" + InputSize);
@@ -145,6 +176,17 @@ namespace CrosshairYolo
             sb.AppendLine("再次武装毫秒=" + RearmMs);
             sb.AppendLine("# 抓屏线程与推理线程之间的有界队列容量，满时丢弃最旧待处理帧");
             sb.AppendLine("队列容量=" + QueueCapacity);
+            sb.AppendLine("# 0=低延迟优先（不限推理帧率）；1=低占用优先（YOLO 最高30fps，降低显卡占用）");
+            sb.AppendLine("# 开关在程序「识别」页；这里修改后程序会自动重载");
+            sb.AppendLine("低占用模式=" + (LowUsageMode ? "1" : "0"));
+            sb.AppendLine("# 仅 NVIDIA CUDA 生效：1=限制 cuDNN 卷积工作区峰值为 32MB 并按需扩容显存；0=ORT 默认策略");
+            sb.AppendLine("# 不改变模型、输入尺寸、置信度阈值和触发窗口，只影响显存分配策略");
+            sb.AppendLine("CUDA内存优化=" + (CudaMemoryOptimized ? "1" : "0"));
+            sb.AppendLine("# 1=未检测到前台游戏窗口时暂不加载 YOLO/显卡后端，空闲后按需释放；0=始终保持已加载");
+            sb.AppendLine("按需加载=" + (LazyLoad ? "1" : "0"));
+            sb.AppendLine("# 游戏窗口连续不在前台超过该秒数后卸载 YOLO 模型并回收工作集（需 按需加载=1；0=不自动卸载）");
+            sb.AppendLine("空闲卸载秒=" + IdleUnloadSeconds.ToString(CultureInfo.InvariantCulture));
+
         }
 
         private static int Clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
