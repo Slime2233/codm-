@@ -7,7 +7,7 @@ ONNX Runtime before it is copied to the app's models directory.
 
 Example:
     python export_onnx.py --weights E:/DSHgkq/redx-yolo/runs/crosshair/weights/best.pt \
-        --out E:/Gj/codmyx/音效助手多人精简版/models/crosshair.onnx
+        --out E:/Gj/codmyx/音效助手多人精简版/models/crosshair_yolo11s.onnx
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import numpy as np
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Export crosshair YOLO to ONNX (opset 17, imgsz 640)")
     p.add_argument("--weights", default="runs/crosshair/weights/best.pt", help="best.pt path")
-    p.add_argument("--out", default="models/crosshair.onnx", help="destination ONNX path")
+    p.add_argument("--out", default="models/crosshair_yolo11s.onnx", help="destination ONNX path")
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--opset", type=int, default=17)
     p.add_argument("--device", default="", help="''=auto, '0'=first CUDA GPU, 'cpu'")

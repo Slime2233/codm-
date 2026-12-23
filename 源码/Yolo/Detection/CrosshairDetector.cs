@@ -10,9 +10,10 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 namespace CrosshairYolo
 {
     /// <summary>
-    /// ONNX Runtime YOLOv8/11 detector for the two-class kill-marker model.
-    /// The input frame is already cropped to the configured ROI; this class only
-    /// letterboxes, runs inference and decodes the raw detection head.
+    /// ONNX Runtime detector for the two-class kill-marker model. Supports the
+    /// original YOLO11s/YOLOv8n raw head and the single-scale FastestDet head. The input
+    /// frame is already cropped to the configured ROI; this class only resizes,
+    /// runs inference and decodes the raw detection head.
     /// </summary>
     public sealed class CrosshairDetector : IDisposable
     {
@@ -29,7 +30,10 @@ namespace CrosshairYolo
         private int[] _inputDims;
         private int[] _outputDims;
         private bool _channelsFirst;
+        private bool _fastestDet;
+        private bool _yolov8n;
         private int _anchors;
+        private int _gridW, _gridH;
         private float[] _input;
         private DenseTensor<float> _inputTensor;
         private NamedOnnxValue _inputValue;
@@ -48,6 +52,7 @@ namespace CrosshairYolo
         private bool _disposed;
 
         public string ActiveBackend { get { return _backend; } }
+        public string ModelKindName { get { return _fastestDet ? "FastestDet" : (_yolov8n ? "YOLOv8n" : "YOLO11s"); } }
         public string BackendSummary
         {
             get
@@ -147,7 +152,7 @@ namespace CrosshairYolo
                 sw.Stop();
                 _warmupMs = sw.Elapsed.TotalMilliseconds;
                 _backend = backendName;
-                _warmupBackend = "后端=" + _backend + " 输入=" + _inputName + " 输出=" + _outputName
+                _warmupBackend = "后端=" + _backend + " 模型=" + ModelKindName + " 输入=" + _inputName + " 输出=" + _outputName
                     + " 输出形状=" + string.Join("x", Array.ConvertAll(_outputDims, delegate(int v) { return v.ToString(CultureInfo.InvariantCulture); }))
                     + "（class=0 普通 / class=1 爆头）";
             }
@@ -236,8 +241,8 @@ namespace CrosshairYolo
         {
             IReadOnlyList<string> ins = _session.InputNames;
             IReadOnlyList<string> outs = _session.OutputNames;
-            if (ins == null || ins.Count != 1) throw new InvalidOperationException("YOLO 模型必须恰好有 1 个输入，实际=" + (ins == null ? 0 : ins.Count));
-            if (outs == null || outs.Count != 1) throw new InvalidOperationException("YOLO 模型必须恰好有 1 个输出（导出时关闭内嵌 NMS），实际=" + (outs == null ? 0 : outs.Count));
+            if (ins == null || ins.Count != 1) throw new InvalidOperationException("检测模型必须恰好有 1 个输入，实际=" + (ins == null ? 0 : ins.Count));
+            if (outs == null || outs.Count != 1) throw new InvalidOperationException("检测模型必须恰好有 1 个输出（导出时关闭内嵌 NMS），实际=" + (outs == null ? 0 : outs.Count));
             _inputName = ins[0];
             _outputName = outs[0];
             _inputDims = _session.InputMetadata[_inputName].Dimensions;
@@ -245,37 +250,67 @@ namespace CrosshairYolo
             Type inType = _session.InputMetadata[_inputName].ElementType;
             Type outType = _session.OutputMetadata[_outputName].ElementType;
             if (inType != typeof(float) || outType != typeof(float))
-                throw new InvalidOperationException("YOLO 模型输入/输出必须是 float32，实际=" + inType + "/" + outType);
+                throw new InvalidOperationException("检测模型输入/输出必须是 float32，实际=" + inType + "/" + outType);
             if (_inputDims == null || _inputDims.Length != 4)
-                throw new InvalidOperationException("YOLO 输入必须是 4 维 NCHW");
-            if (_inputDims[0] != 1) throw new InvalidOperationException("YOLO 输入 batch 必须为 1，实际=" + _inputDims[0]);
-            if (_inputDims[1] != 3) throw new InvalidOperationException("YOLO 输入通道必须为 3，实际=" + _inputDims[1]);
+                throw new InvalidOperationException("检测模型输入必须是 4 维 NCHW");
+            if (_inputDims[0] != 1) throw new InvalidOperationException("检测模型输入 batch 必须为 1，实际=" + _inputDims[0]);
+            if (_inputDims[1] != 3) throw new InvalidOperationException("检测模型输入通道必须为 3，实际=" + _inputDims[1]);
             if (_inputDims[2] != _cfg.InputSize || _inputDims[3] != _cfg.InputSize)
-                throw new InvalidOperationException("YOLO 输入尺寸与配置不一致：模型=" + _inputDims[2] + "x" + _inputDims[3] + "，配置=" + _cfg.InputSize + "x" + _cfg.InputSize);
-            if (_outputDims == null || _outputDims.Length != 3)
-                throw new InvalidOperationException("YOLO 输出必须是 3 维原始检测头");
+                throw new InvalidOperationException("检测模型输入尺寸与配置不一致：模型=" + _inputDims[2] + "x" + _inputDims[3] + "，配置=" + _cfg.InputSize + "x" + _cfg.InputSize);
+            if (_outputDims == null || _outputDims.Length < 3)
+                throw new InvalidOperationException("检测模型输出维度不足：[" + DimsText(_outputDims) + "]");
+
             int expectedAnchors = ExpectedAnchors(_cfg.InputSize);
             int channels = 4 + NumClasses;
-            if (_outputDims[1] == channels && _outputDims[2] == expectedAnchors)
+            bool yoloShape = _outputDims.Length == 3 &&
+                ((_outputDims[0] == 1 && _outputDims[1] == channels && _outputDims[2] == expectedAnchors) ||
+                 (_outputDims[0] == 1 && _outputDims[1] == expectedAnchors && _outputDims[2] == channels));
+            int grid = _cfg.InputSize / 16;
+            bool fastestShape = _outputDims.Length == 4 && _outputDims[0] == 1 &&
+                _outputDims[1] == 5 + NumClasses && _outputDims[2] == grid && _outputDims[3] == grid;
+
+            string requested = (_cfg.ModelArch ?? "auto").Trim().ToLowerInvariant();
+            if (requested == "fastestdet" && !fastestShape)
+                throw new InvalidOperationException("配置为 模型结构=fastestdet，但 ONNX 输出形状不匹配：[" + DimsText(_outputDims)
+                    + "]，期望 [1," + (5 + NumClasses) + "," + grid + "," + grid + "]");
+            if ((requested == "yolo11s" || requested == "yolov8n") && !yoloShape)
+                throw new InvalidOperationException("配置为 模型结构=" + requested + "，但 ONNX 输出形状不匹配：[" + DimsText(_outputDims)
+                    + "]，期望 [1," + channels + "," + expectedAnchors + "] 或 [1," + expectedAnchors + "," + channels + "]");
+            if (requested == "auto")
             {
-                _channelsFirst = true;
-                _anchors = expectedAnchors;
+                if (!fastestShape && !yoloShape)
+                    throw new InvalidOperationException("ONNX 输出形状不受支持：[" + DimsText(_outputDims)
+                        + "]；需要 YOLO11s 的 [1,6,anchors] 或 FastestDet 的 [1,7," + grid + "," + grid + "]");
             }
-            else if (_outputDims[1] == expectedAnchors && _outputDims[2] == channels)
+
+            _fastestDet = requested == "fastestdet" || (requested == "auto" && fastestShape && !yoloShape);
+            _yolov8n = requested == "yolov8n";
+            if (_fastestDet)
             {
-                _channelsFirst = false;
-                _anchors = expectedAnchors;
+                _gridW = _outputDims[3];
+                _gridH = _outputDims[2];
+                _anchors = 0;
             }
             else
             {
-                throw new InvalidOperationException("YOLO 输出形状不受支持：[" + string.Join(",", Array.ConvertAll(_outputDims, delegate(int v) { return v.ToString(CultureInfo.InvariantCulture); }))
-                    + "]，期望 [1," + channels + "," + expectedAnchors + "] 或 [1," + expectedAnchors + "," + channels + "]；"
-                    + "请用 export_onnx.py（nms=False, dynamic=False, imgsz=" + _cfg.InputSize + "）重新导出");
+                _anchors = expectedAnchors;
+                if (_outputDims[1] == channels && _outputDims[2] == expectedAnchors)
+                    _channelsFirst = true;
+                else if (_outputDims[1] == expectedAnchors && _outputDims[2] == channels)
+                    _channelsFirst = false;
+                else
+                    throw new InvalidOperationException("YOLO11s/YOLOv8n 输出形状不受支持：[" + DimsText(_outputDims) + "]；请用 export_onnx.py（nms=False, dynamic=False, imgsz=" + _cfg.InputSize + "）重新导出");
             }
             _input = new float[3 * _cfg.InputSize * _cfg.InputSize];
             _inputTensor = new DenseTensor<float>(_input, new[] { 1, 3, _cfg.InputSize, _cfg.InputSize });
             _inputValue = NamedOnnxValue.CreateFromTensor(_inputName, _inputTensor);
             _inputValues = new[] { _inputValue };
+        }
+
+        private static string DimsText(int[] dims)
+        {
+            if (dims == null) return "";
+            return string.Join("x", Array.ConvertAll(dims, delegate(int v) { return v.ToString(CultureInfo.InvariantCulture); }));
         }
 
         private static int ExpectedAnchors(int size)
@@ -336,13 +371,22 @@ namespace CrosshairYolo
             if (_prepW != frame.Width || _prepH != frame.Height)
             {
                 _prepW = frame.Width; _prepH = frame.Height;
-                _scale = Math.Min((float)S / frame.Width, (float)S / frame.Height);
-                _newW = Math.Max(1, (int)Math.Round(frame.Width * _scale));
-                _newH = Math.Max(1, (int)Math.Round(frame.Height * _scale));
-                if (_newW > S) _newW = S;
-                if (_newH > S) _newH = S;
-                _padX = (S - _newW) / 2;
-                _padY = (S - _newH) / 2;
+                if (_fastestDet)
+                {
+                    // FastestDet training/export uses a direct square resize and
+                    // BGR channel order; there is no letterbox padding.
+                    _newW = S; _newH = S; _padX = 0; _padY = 0; _scale = 1f;
+                }
+                else
+                {
+                    _scale = Math.Min((float)S / frame.Width, (float)S / frame.Height);
+                    _newW = Math.Max(1, (int)Math.Round(frame.Width * _scale));
+                    _newH = Math.Max(1, (int)Math.Round(frame.Height * _scale));
+                    if (_newW > S) _newW = S;
+                    if (_newH > S) _newH = S;
+                    _padX = (S - _newW) / 2;
+                    _padY = (S - _newH) / 2;
+                }
                 _x0 = new int[_newW]; _x1 = new int[_newW]; _wx = new float[_newW];
                 _y0 = new int[_newH]; _y1 = new int[_newH]; _wy = new float[_newH];
                 for (int x = 0; x < _newW; x++)
@@ -390,21 +434,32 @@ namespace CrosshairYolo
                     float g = (g0 + (g1 - g0) * wy) / 255f;
                     float r = (r0 + (r1 - r0) * wy) / 255f;
                     int di = dstRow + x;
-                    _input[di] = r;
-                    _input[di + plane] = g;
-                    _input[di + plane + plane] = b;
+                    if (_fastestDet)
+                    {
+                        _input[di] = b;
+                        _input[di + plane] = g;
+                        _input[di + plane + plane] = r;
+                    }
+                    else
+                    {
+                        _input[di] = r;
+                        _input[di + plane] = g;
+                        _input[di + plane + plane] = b;
+                    }
                 }
             }
         }
 
         private CrosshairDetection Decode(DenseTensor<float> output, CrosshairFrame frame)
         {
+            if (_fastestDet) return DecodeFastestDet(output, frame);
             int expected = (4 + NumClasses) * _anchors;
             if (output.Length != expected)
                 throw new InvalidOperationException("YOLO 输出元素数与校验时不一致：" + output.Length + " vs " + expected);
             // DenseTensor owns its buffer; use its span directly (no extra copy).
             ReadOnlySpan<float> span = output.Buffer.Span;
-            float best = -1f; int bestIdx = -1, bestClass = -1, n = _anchors;
+            float best0 = -1f, best1 = -1f;
+            int idx0 = -1, idx1 = -1, bestIdx = -1, bestClass = -1, n = _anchors;
             int N = n;
             for (int i = 0; i < N; i++)
             {
@@ -412,16 +467,29 @@ namespace CrosshairYolo
                 if (_channelsFirst) { s0 = span[(4) * N + i]; s1 = span[(5) * N + i]; }
                 else { s0 = span[i * 6 + 4]; s1 = span[i * 6 + 5]; }
                 if (float.IsNaN(s0) && float.IsNaN(s1)) continue;
-                if (s0 >= s1)
-                {
-                    if (s0 > best) { best = s0; bestIdx = i; bestClass = 0; }
-                }
-                else
-                {
-                    if (s1 > best) { best = s1; bestIdx = i; bestClass = 1; }
-                }
+                if (!float.IsNaN(s0) && s0 > best0) { best0 = s0; idx0 = i; }
+                if (!float.IsNaN(s1) && s1 > best1) { best1 = s1; idx1 = i; }
             }
-            if (bestIdx < 0 || best < _cfg.ConfidenceThreshold) return CrosshairDetection.None();
+            float best = -1f;
+            if (_yolov8n)
+            {
+                // YOLOv8n exposes independent class scores; allow the two classes
+                // to use separately calibrated thresholds and pick the strongest
+                // class that actually passes its threshold.
+                bool ok0 = idx0 >= 0 && best0 >= _cfg.ConfidenceThreshold;
+                bool ok1 = idx1 >= 0 && best1 >= _cfg.HeadshotConfidenceThreshold;
+                if (!ok0 && !ok1) return CrosshairDetection.None();
+                if (ok0 && (!ok1 || best0 >= best1)) { best = best0; bestIdx = idx0; bestClass = 0; }
+                else { best = best1; bestIdx = idx1; bestClass = 1; }
+            }
+            else
+            {
+                if (idx0 < 0 && idx1 < 0) return CrosshairDetection.None();
+                if (idx0 >= 0 && (idx1 < 0 || best0 >= best1)) { best = best0; bestIdx = idx0; bestClass = 0; }
+                else { best = best1; bestIdx = idx1; bestClass = 1; }
+                if (best < _cfg.ConfidenceThreshold) return CrosshairDetection.None();
+            }
+            if (bestIdx < 0 || best < 0f) return CrosshairDetection.None();
 
             float cx, cy, w, h;
             if (_channelsFirst)
@@ -446,6 +514,66 @@ namespace CrosshairYolo
                 Detected = true,
                 ClassId = bestClass,
                 Confidence = best,
+                BBox = new RectangleF(x1, y1, x2 - x1, y2 - y1)
+            };
+        }
+
+        private CrosshairDetection DecodeFastestDet(DenseTensor<float> output, CrosshairFrame frame)
+        {
+            int W = _gridW, H = _gridH;
+            int plane = W * H;
+            int expected = (5 + NumClasses) * plane;
+            if (output.Length != expected)
+                throw new InvalidOperationException("FastestDet 输出元素数与校验时不一致：" + output.Length + " vs " + expected);
+            ReadOnlySpan<float> span = output.Buffer.Span;
+            double best = -1.0; int bestIdx = -1, bestClass = -1;
+            for (int i = 0; i < plane; i++)
+            {
+                float obj = span[i];
+                if (float.IsNaN(obj) || float.IsInfinity(obj) || obj <= 0f) continue;
+                float c0 = span[5 * plane + i];
+                float c1 = span[6 * plane + i];
+                if (float.IsNaN(c0) || float.IsNaN(c1)) continue;
+                float cls; int clsId;
+                if (c0 >= c1) { cls = c0; clsId = 0; } else { cls = c1; clsId = 1; }
+                if (cls <= 0f) continue;
+                // FastestDet score: objectness^0.6 * max(class_probability)^0.4.
+                // First select the same single highest-scoring cell/class as the
+                // official post-process, then apply the class-appropriate threshold.
+                // This keeps the one-detection-per-frame semantics; the headshot
+                // threshold only accepts the frame's best class-1 detection.
+                double score = Math.Pow(obj, 0.6) * Math.Pow(cls, 0.4);
+                if (score > best) { best = score; bestIdx = i; bestClass = clsId; }
+            }
+            if (bestIdx < 0) return CrosshairDetection.None();
+            double threshold = bestClass == 1
+                ? _cfg.HeadshotConfidenceThreshold
+                : _cfg.ConfidenceThreshold;
+            if (best < threshold) return CrosshairDetection.None();
+
+            int gy = bestIdx / W;
+            int gx = bestIdx - gy * W;
+            float rx = span[plane + bestIdx];
+            float ry = span[2 * plane + bestIdx];
+            float rw = span[3 * plane + bestIdx];
+            float rh = span[4 * plane + bestIdx];
+            if (float.IsNaN(rx) || float.IsNaN(ry) || float.IsNaN(rw) || float.IsNaN(rh)) return CrosshairDetection.None();
+            float cx = ((float)Math.Tanh(rx) + gx) / W;
+            float cy = ((float)Math.Tanh(ry) + gy) / H;
+            float bw = 1f / (1f + (float)Math.Exp(-rw));
+            float bh = 1f / (1f + (float)Math.Exp(-rh));
+            float x1 = (cx - 0.5f * bw) * frame.Width;
+            float y1 = (cy - 0.5f * bh) * frame.Height;
+            float x2 = (cx + 0.5f * bw) * frame.Width;
+            float y2 = (cy + 0.5f * bh) * frame.Height;
+            if (x1 < 0f) x1 = 0f; if (y1 < 0f) y1 = 0f;
+            if (x2 > frame.Width) x2 = frame.Width; if (y2 > frame.Height) y2 = frame.Height;
+            if (x2 <= x1 || y2 <= y1) return CrosshairDetection.None();
+            return new CrosshairDetection
+            {
+                Detected = true,
+                ClassId = bestClass,
+                Confidence = (float)best,
                 BBox = new RectangleF(x1, y1, x2 - x1, y2 - y1)
             };
         }

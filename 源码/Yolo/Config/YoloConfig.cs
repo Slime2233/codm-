@@ -12,10 +12,17 @@ namespace CrosshairYolo
     /// </summary>
     public sealed class YoloConfig
     {
+        public const string ModelPathYoloV8n = @"models\crosshair_yolov8n.onnx";
+        public const string ModelPathYolo11s = @"models\crosshair_yolo11s.onnx";
+
         public string Engine = "yolo";                 // yolo | legacy
-        public string ModelPath = @"models\crosshair.onnx";
+        public string ModelPath = ModelPathYolo11s;
+        public string ModelArch = "yolo11s";            // auto | yolo11s (default) | yolov8n | fastestdet
         public string Device = "auto";                 // auto | cuda | dml | cpu
-        public float ConfidenceThreshold = 0.45f;
+        public float ConfidenceThreshold = 0.70f;
+        // Optional class-1 (headshot) threshold. Negative/zero means same as ConfidenceThreshold.
+        // Used by FastestDet and YOLOv8n; the legacy YOLO11s path keeps its single threshold.
+        public float HeadshotConfidenceThreshold = 0.70f;
         public int InputSize = 640;
         public int RoiWidth = 480;
         public int RoiHeight = 480;
@@ -23,8 +30,8 @@ namespace CrosshairYolo
         public int RoiOffsetY = 0;
         public int Window = 3;
         public int Hits = 2;
-        public int CooldownMs = 150;
-        public int RearmMs = 120;
+        public int CooldownMs = 200;
+        public int RearmMs = 60;
         public int QueueCapacity = 2;
         // false = low-latency (unlimited inference rate); true = low-usage (cap inference to LowUsageMaxFps).
         public volatile bool LowUsageMode = false;
@@ -75,6 +82,13 @@ namespace CrosshairYolo
                         else if (val.IndexOf("yolo", StringComparison.OrdinalIgnoreCase) >= 0 || val == "1") c.Engine = "yolo";
                         break;
                     case "模型路径": if (val.Length > 0) c.ModelPath = val; break;
+                    case "模型结构":
+                        if (val.IndexOf("fastest", StringComparison.OrdinalIgnoreCase) >= 0) c.ModelArch = "fastestdet";
+                        else if (val.IndexOf("yolov8", StringComparison.OrdinalIgnoreCase) >= 0) c.ModelArch = "yolov8n";
+                        else if (val.IndexOf("yolo11", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 val.IndexOf("yolo", StringComparison.OrdinalIgnoreCase) >= 0) c.ModelArch = "yolo11s";
+                        else c.ModelArch = "auto";
+                        break;
                     case "执行设备":
                         if (val.IndexOf("cpu", StringComparison.OrdinalIgnoreCase) >= 0) c.Device = "cpu";
                         else if (val.IndexOf("cuda", StringComparison.OrdinalIgnoreCase) >= 0) c.Device = "cuda";
@@ -84,6 +98,9 @@ namespace CrosshairYolo
                         break;
                     case "置信度阈值":
                         if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out fv)) c.ConfidenceThreshold = fv;
+                        break;
+                    case "爆头置信度阈值":
+                        if (float.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out fv)) c.HeadshotConfidenceThreshold = fv;
                         break;
                     case "输入尺寸": if (int.TryParse(val, out iv)) c.InputSize = iv; break;
                     case "ROI宽": if (int.TryParse(val, out iv)) c.RoiWidth = iv; break;
@@ -118,14 +135,21 @@ namespace CrosshairYolo
         public void Normalize()
         {
             Engine = string.Equals(Engine, "legacy", StringComparison.OrdinalIgnoreCase) ? "legacy" : "yolo";
-            if (string.IsNullOrEmpty(ModelPath)) ModelPath = @"models\crosshair.onnx";
+            if (string.IsNullOrEmpty(ModelPath)) ModelPath = ModelPathYolo11s;
+            ModelArch = string.Equals(ModelArch, "fastestdet", StringComparison.OrdinalIgnoreCase) ? "fastestdet" :
+                        (string.Equals(ModelArch, "yolo11s", StringComparison.OrdinalIgnoreCase) ? "yolo11s" :
+                        (string.Equals(ModelArch, "yolov8n", StringComparison.OrdinalIgnoreCase) ? "yolov8n" : "auto"));
             Device = string.Equals(Device, "cpu", StringComparison.OrdinalIgnoreCase) ? "cpu" :
                      string.Equals(Device, "cuda", StringComparison.OrdinalIgnoreCase) ? "cuda" :
                      (string.Equals(Device, "dml", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(Device, "directml", StringComparison.OrdinalIgnoreCase)) ? "dml" : "auto";
             if (float.IsNaN(ConfidenceThreshold) || float.IsInfinity(ConfidenceThreshold)) ConfidenceThreshold = 0.45f;
             if (ConfidenceThreshold < 0.01f) ConfidenceThreshold = 0.01f;
-            if (ConfidenceThreshold > 0.99f) ConfidenceThreshold = 0.99f;
+            if (ConfidenceThreshold > 0.999f) ConfidenceThreshold = 0.999f;
+            if (float.IsNaN(HeadshotConfidenceThreshold) || float.IsInfinity(HeadshotConfidenceThreshold) ||
+                HeadshotConfidenceThreshold <= 0f) HeadshotConfidenceThreshold = ConfidenceThreshold;
+            if (HeadshotConfidenceThreshold < 0.01f) HeadshotConfidenceThreshold = 0.01f;
+            if (HeadshotConfidenceThreshold > 0.999f) HeadshotConfidenceThreshold = 0.999f;
             InputSize = Clamp(InputSize, 64, 2048);
             // Keep the static YOLO input a multiple of 32.
             InputSize = Math.Max(64, (InputSize / 32) * 32);
@@ -156,12 +180,18 @@ namespace CrosshairYolo
             sb.AppendLine("[" + SectionName + "]");
             sb.AppendLine("# 红叉识别引擎：yolo（默认，模型不可用时自动回退 legacy）或 legacy");
             sb.AppendLine("引擎=" + Engine);
-            sb.AppendLine("# ONNX 模型路径；相对路径以程序目录为基准");
+            sb.AppendLine("# 模型路径；相对路径以程序目录为基准（YOLOv8n / YOLO11s 可在识别页切换）");
             sb.AppendLine("模型路径=" + ModelPath);
+            sb.AppendLine("# 模型结构：auto=根据 ONNX 输出自动识别 | yolo11s | yolov8n | fastestdet；请与模型文件和输入尺寸配套");
+            sb.AppendLine("# 识别页的 YOLOv8n / YOLO11s 开关会同时写入模型路径、输入尺寸和阈值；auto / fastestdet 仅作配置文件高级兼容");
+            sb.AppendLine("模型结构=" + ModelArch);
             sb.AppendLine("# auto=优先 CUDA；无可用 CUDA 时用 DirectML，均不可用则回退 CPU；也可指定 cuda / dml / cpu");
             sb.AppendLine("# 运行中修改执行设备后，需重启程序才能切换原生运行库；后端实际选用结果见运行日志和顶栏");
             sb.AppendLine("执行设备=" + Device);
-            sb.AppendLine("置信度阈值=" + ConfidenceThreshold.ToString("0.00", CultureInfo.InvariantCulture));
+            sb.AppendLine("置信度阈值=" + ConfidenceThreshold.ToString("0.000", CultureInfo.InvariantCulture));
+            sb.AppendLine("# 爆头类别（class=1）的单独阈值；0=与置信度阈值相同；FastestDet/YOLOv8n 使用，旧 YOLO11s 路径沿用单一阈值");
+            sb.AppendLine("# 识别页切换模型时会按预设同步：YOLOv8n=0.250，YOLO11s=0.700");
+            sb.AppendLine("爆头置信度阈值=" + HeadshotConfidenceThreshold.ToString("0.000", CultureInfo.InvariantCulture));
             sb.AppendLine("输入尺寸=" + InputSize);
             sb.AppendLine("# ROI 使用 2560x1440 参考坐标，以屏幕中心（跟随准星校准中心）为基准");
             sb.AppendLine("ROI宽=" + RoiWidth);

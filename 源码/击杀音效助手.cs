@@ -37,6 +37,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -274,43 +275,160 @@ sealed class RegionBoxForm : Form
     }
 }
 
-// 可选小状态条（点击穿透）
+// 可选小状态条（点击穿透、分层透明玻璃胶囊）
 sealed class OverlayForm : Form
 {
-    Label lbl;
-    const int WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOPMOST = 0x00000008, WS_EX_TRANSPARENT = 0x00000020;
+    const int WS_EX_TOOLWINDOW = 0x00000080, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOPMOST = 0x00000008, WS_EX_TRANSPARENT = 0x00000020, WS_EX_LAYERED = 0x00080000;
+    const int ULW_ALPHA = 0x02, AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
+    const int BodyHeight = 30, PadLeft = 13, PadRight = 13, DotSize = 6, DotGap = 8, ShadowMargin = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeSize { public int Width, Height; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    struct NativeBlend { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref NativePoint pptDst, ref NativeSize psize,
+        IntPtr hdcSrc, ref NativePoint pptSrc, int crKey, ref NativeBlend pblend, int dwFlags);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+
+    bool running = true;
+    int kills, headshots;
+    double latencyMs;
+    string lastKey = "";
+
     public OverlayForm()
     {
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
-        TopMost = true; ShowInTaskbar = false;
+        TopMost = true;
+        ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(460, 30);
         Location = new Point(10, 10);
-        BackColor = Color.FromArgb(20, 20, 20);
-        Opacity = 0.75;
-        lbl = new Label();
-        lbl.Dock = DockStyle.Fill;
-        lbl.ForeColor = Color.LightGreen;
-        lbl.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
-        lbl.TextAlign = ContentAlignment.MiddleCenter;
-        lbl.Text = "CODM 击杀音效助手";
-        Controls.Add(lbl);
+        Size = new Size(1, 1);
+        BackColor = Color.Black;
     }
-    public void SetText(string t)
+
+    public void SetStatus(bool detectionRunning, int killCount, int headshotCount, double avgMs)
     {
-        try { if (lastTxt != t) { lastTxt = t; lbl.Text = t; } } catch { }
+        string key = (detectionRunning ? "1" : "0") + "|" + killCount + "|" + headshotCount + "|" + avgMs.ToString("0");
+        if (key == lastKey) return;
+        running = detectionRunning;
+        kills = killCount;
+        headshots = headshotCount;
+        latencyMs = avgMs;
+        lastKey = key;
+        Render();
     }
-    string lastTxt = "";
+
     protected override CreateParams CreateParams
     {
         get
         {
             CreateParams cp = base.CreateParams;
-            cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT;
+            cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
             return cp;
         }
     }
     protected override bool ShowWithoutActivation { get { return true; } }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Render(); }
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Render(); }
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) { }
+
+    void Render()
+    {
+        if (!IsHandleCreated) return;
+        string text = "击杀 " + kills + "  ·  爆头 " + headshots + "  ·  " + latencyMs.ToString("0") + " ms";
+        int textWidth;
+        using (Bitmap measure = new Bitmap(1, 1, PixelFormat.Format32bppArgb))
+        using (Graphics mg = Graphics.FromImage(measure))
+        using (StringFormat sf = CreateTextFormat())
+            textWidth = (int)Math.Ceiling(mg.MeasureString(text, Mh.F10B, new SizeF(4096f, BodyHeight), sf).Width);
+
+        int bodyWidth = PadLeft + DotSize + DotGap + textWidth + PadRight;
+        int frameWidth = bodyWidth + ShadowMargin * 2;
+        int frameHeight = BodyHeight + ShadowMargin * 2;
+        using (Bitmap frame = new Bitmap(frameWidth, frameHeight, PixelFormat.Format32bppArgb))
+        using (Graphics g = Graphics.FromImage(frame))
+        {
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            RectangleF body = new RectangleF(ShadowMargin, ShadowMargin, bodyWidth, BodyHeight);
+
+            using (GraphicsPath shadow = Mh.Round(new RectangleF(body.X, body.Y + 2f, body.Width, body.Height), body.Height / 2f))
+            using (SolidBrush sb = new SolidBrush(Color.FromArgb(26, 20, 30, 55)))
+                g.FillPath(sb, shadow);
+
+            using (GraphicsPath pill = Mh.Round(body, body.Height / 2f))
+            {
+                using (LinearGradientBrush lb = new LinearGradientBrush(
+                    new RectangleF(body.X, body.Y - 1f, body.Width, body.Height + 2f),
+                    Color.FromArgb(150, 255, 255, 255), Color.FromArgb(94, 224, 232, 246), 90f))
+                    g.FillPath(lb, pill);
+                using (Pen pen = new Pen(Color.FromArgb(172, 255, 255, 255), 1f))
+                    g.DrawPath(pen, pill);
+            }
+
+            Color dotColor = running ? Mh.Green : Mh.Faint;
+            RectangleF dot = new RectangleF(ShadowMargin + PadLeft, body.Y + (BodyHeight - DotSize) / 2f, DotSize, DotSize);
+            using (SolidBrush halo = new SolidBrush(Color.FromArgb(34, dotColor.R, dotColor.G, dotColor.B)))
+                g.FillEllipse(halo, dot.X - 2.5f, dot.Y - 2.5f, dot.Width + 5f, dot.Height + 5f);
+            using (SolidBrush db = new SolidBrush(dotColor))
+                g.FillEllipse(db, dot);
+
+            float textX = dot.Right + DotGap;
+            using (StringFormat sf = CreateTextFormat())
+            using (SolidBrush tb = new SolidBrush(Mh.Text))
+                g.DrawString(text, Mh.F10B, tb, new RectangleF(textX, body.Y, textWidth + 1f, BodyHeight), sf);
+
+            PushLayer(frame);
+        }
+    }
+
+    static StringFormat CreateTextFormat()
+    {
+        StringFormat sf = (StringFormat)StringFormat.GenericTypographic.Clone();
+        sf.FormatFlags |= StringFormatFlags.NoWrap;
+        sf.Alignment = StringAlignment.Near;
+        sf.LineAlignment = StringAlignment.Center;
+        return sf;
+    }
+
+    void PushLayer(Bitmap frame)
+    {
+        IntPtr screenDc = GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return;
+        IntPtr memDc = CreateCompatibleDC(screenDc);
+        IntPtr hBitmap = IntPtr.Zero;
+        IntPtr oldBitmap = IntPtr.Zero;
+        try
+        {
+            if (memDc == IntPtr.Zero) return;
+            hBitmap = frame.GetHbitmap(Color.FromArgb(0));
+            oldBitmap = SelectObject(memDc, hBitmap);
+            NativePoint dst = new NativePoint { X = Left, Y = Top };
+            NativePoint src = new NativePoint();
+            NativeSize size = new NativeSize { Width = frame.Width, Height = frame.Height };
+            NativeBlend blend = new NativeBlend { BlendOp = AC_SRC_OVER, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = AC_SRC_ALPHA };
+            UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+        }
+        finally
+        {
+            if (oldBitmap != IntPtr.Zero) SelectObject(memDc, oldBitmap);
+            if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+            if (memDc != IntPtr.Zero) DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
 }
 
 // 游戏窗口内亮色内容的边界（用于全屏黑边/窗口化时的坐标换算）
@@ -1020,7 +1138,7 @@ class MhSegmented : Control
     }
     public void SetSelected(int idx, bool raise)
     {
-        idx = Math.Max(0, Math.Min(Options.Length - 1, idx));
+        idx = Math.Max(-1, Math.Min(Options.Length - 1, idx));
         if (SelectedIndex == idx) return;
         SelectedIndex = idx; Invalidate();
         if (raise && SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
@@ -2249,12 +2367,10 @@ sealed partial class KillSoundApp : Form
     SoundPack libChipsPack;
     bool libChipsDirty = true;
     // 页 1 识别
-    MhCard cardMode, cardSwitches, cardResp, cardWindow;
-    MhModeTiles tilesMode;
-    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowSwitchShift, rowSwitchRedEnhance, rowForeground, rowLowUsage, rowNudgeMark;
-    MhSegmented segSample;
-    MhSliderRow sldConfirm, sldRearm, sldPair, sldDualCd;
-    MhButton btnResetState, btnResetRecognize;
+    MhCard cardSwitches, cardResp;
+    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowNudgeMark;
+    MhSegmented segSample, segModel;
+    MhButton btnResetState;
     Label lblPresetTitle;
     MhCard cardYoloInfo;
     Label lblYoloInfo;
@@ -2300,7 +2416,7 @@ sealed partial class KillSoundApp : Form
         cfgPath = Path.Combine(Application.StartupPath, "config.ini");
         schemesPath = Path.Combine(Application.StartupPath, "方案.ini");
         calibrationPath = Path.Combine(Application.StartupPath, "本机校准.ini");
-        helpPath = Path.Combine(Application.StartupPath, "使用说明.md");
+        helpPath = Path.Combine(Application.StartupPath, "文档", "使用说明.md");
         outDir = Path.Combine(Application.StartupPath, "运行记录");
         Directory.CreateDirectory(outDir);
         LoadConfig();
@@ -3852,6 +3968,7 @@ sealed partial class KillSoundApp : Form
             if (show)
             {
                 if (overlay == null || overlay.IsDisposed) overlay = new OverlayForm();
+                overlay.SetStatus(enabled, killCount, headshotCount, lastAvgMs);
                 overlay.Show(); overlay.BringToFront();
             }
             else if (overlay != null) overlay.Hide();
@@ -4003,29 +4120,6 @@ sealed partial class KillSoundApp : Form
         Log("已恢复全部默认设置");
         FlushLog();
         ShowToast("已恢复全部默认设置", Mh.GRefresh);
-    }
-
-    // 识别页「恢复默认」：只重置判定方式、检测开关、响应时序
-    void ResetRecognizeDefaults()
-    {
-        using (MhConfirmDialog dlg = new MhConfirmDialog("恢复识别默认设置", "将把判定方式、检测开关、响应时序恢复为默认值（准星击杀标记 / 启用声音 / 采样 6ms / 确认 1 帧 / 再武装 120ms / 配对 500ms / 推理低延迟优先）。不影响音效文件、音量与校准参数。", "恢复默认", false))
-        {
-            dlg.StartPosition = FormStartPosition.Manual;
-            dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        }
-        killMethod = 0; soundEnabled = true; shiftDetectEnabled = false; mpForegroundOnly = true;
-        if (yoloCfg != null) yoloCfg.LowUsageMode = false;
-        markSampleMs = 6; markConfirm = 1; markRearmMs = 120; dualPairMs = 500; dualCooldownMs = 150;
-        SetBoxes(false);
-        SetOverlay(false);
-        try { if (timer != null) timer.Interval = Math.Max(3, markSampleMs); } catch { }
-        ResetDetectionState();
-        WriteConfig();
-        SyncUiFromConfig();
-        Log("识别设置已恢复默认（判定=准星击杀标记，采样=6ms，确认=1帧，再武装=120ms，配对窗口=500ms，推理=低延迟优先）");
-        FlushLog();
-        ShowToast("识别设置已恢复默认", Mh.GRefresh);
     }
 
     // 校准页「恢复默认」：只重置框位与阈值，并清除本机校准文件
@@ -4274,7 +4368,7 @@ partial class KillSoundApp
 
         lblTopTitle = Lbl(this, "CODM 音效助手", Mh.Text, Mh.F15B);
         lblTopDot = Lbl(this, "●", Mh.Green, Mh.F10);
-        lblTopStatus = Lbl(this, "检测运行中 · YOLO 红叉", Mh.Text2, Mh.F105);
+        lblTopStatus = Lbl(this, "检测运行中 · 检测模型", Mh.Text2, Mh.F105);
         AttachDrag(lblTopTitle); AttachDrag(lblTopDot); AttachDrag(lblTopStatus);
         AttachDrag(btnAppIcon);
 
@@ -4525,7 +4619,7 @@ partial class KillSoundApp
         rowLowUsage = new MhToggleRow { Title = "低占用优先", Desc = "开：YOLO 限 30fps；关：低延迟优先", Glyph = Mh.G(Mh.GPulse) };
         tip.SetToolTip(rowSwitchSound, "关闭后只识别不播放（静音）");
         tip.SetToolTip(rowSwitchBoxes, "显示 YOLO 检测区域（点击穿透）；legacy 回退时显示旧版检测框");
-        tip.SetToolTip(rowSwitchOverlay, "左上角半透明状态条：击杀数 / 爆头数 / 耗时");
+        tip.SetToolTip(rowSwitchOverlay, "左上角轻量玻璃状态条：击杀数 / 爆头数 / 耗时");
         tip.SetToolTip(rowForeground, "仅当 UnityWndClass 游戏窗口在前台时识别；切出游戏自动暂停");
         tip.SetToolTip(rowLowUsage, "开：YOLO 最多 30fps，降低显卡占用，触发确认略慢；关：不限推理帧率，低延迟优先。切换立即生效。");
         cardSwitches.Controls.Add(rowSwitchSound); cardSwitches.Controls.Add(rowSwitchBoxes);
@@ -4546,7 +4640,11 @@ partial class KillSoundApp
         btnResetState = Btn(cardResp, "重置检测状态", Mh.GRefresh, MhButtonKind.White, delegate { ResetDetectionState(); ShowToast("已重置检测状态", Mh.GRefresh); });
         btnResetState.Font = Mh.F10;
 
-        cardYoloInfo = NewCard(page, "当前 YOLO 参数");
+        cardYoloInfo = NewCard(page, "检测模型");
+        segModel = new MhSegmented { Options = new[] { "YOLOv8n", "YOLO11s" }, SelectedIndex = -1 };
+        segModel.SelectedIndexChanged += delegate { if (!uiReady || uiSyncing) return; ApplyModelSelection(segModel.SelectedIndex); };
+        cardYoloInfo.Controls.Add(segModel);
+        tip.SetToolTip(segModel, "切换 YOLOv8n / YOLO11s；同时应用对应模型路径、640 输入与校准阈值，并立即重载检测管线。");
         lblYoloInfo = Lbl(cardYoloInfo, "", Mh.Text2, Mh.F9, true);
     }
 
@@ -4693,7 +4791,7 @@ partial class KillSoundApp
 
         cardAbout = NewCard(page, "关于");
         lblAboutName = Lbl(cardAbout, "CODM 击杀音效助手", Mh.Text, Mh.F15B);
-        lblAboutVer = Lbl(cardAbout, "v2.1.3 通用 GPU 版 · YOLO 精简优化版 · M HUB 风格界面", Mh.Muted, Mh.F9);
+        lblAboutVer = Lbl(cardAbout, "v2.6.4 默认 YOLO11s · 轻量玻璃 HUD · M HUB 风格界面", Mh.Muted, Mh.F9);
         lblAboutHint = Lbl(cardAbout, "只保留击杀音效与爆头音效：截屏识别 + 低延迟播放，不注入游戏、不读内存。\r\n关闭窗口会缩到托盘继续检测，双击托盘图标可重新打开。", Mh.Muted, Mh.F9, true);
     }
 
@@ -4802,7 +4900,7 @@ partial class KillSoundApp
         int gap = 14, colW = (pw - gap) / 2, rightX = colW + gap, rightW = pw - colW - gap;
         cardSwitches.SetBounds(0, 0, colW, 386);
         cardResp.SetBounds(rightX, 0, rightW, 182);
-        cardYoloInfo.SetBounds(rightX, 196, rightW, 144);
+        cardYoloInfo.SetBounds(rightX, 196, rightW, 196);
 
         int w = colW - 52, rw = rightW - 52;
         MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage };
@@ -4811,7 +4909,8 @@ partial class KillSoundApp
         lblPresetTitle.SetBounds(26, 54, rw, 20);
         segSample.SetBounds(26, 80, rw, 40);
         btnResetState.SetBounds(26, 132, 170, 34);
-        if (lblYoloInfo != null) lblYoloInfo.SetBounds(26, 64, rw, 64);
+        if (segModel != null) segModel.SetBounds(26, 60, rw, 40);
+        if (lblYoloInfo != null) lblYoloInfo.SetBounds(26, 108, rw, 76);
     }
 
     void LayoutCalibratePage(int pw)
@@ -5014,6 +5113,7 @@ partial class KillSoundApp
             if (rowForeground != null) rowForeground.SetChecked(mpForegroundOnly, false);
             if (rowLowUsage != null) rowLowUsage.SetChecked(yoloCfg != null && yoloCfg.LowUsageMode, false);
             if (segSample != null) segSample.SetSelected(NearestSamplePreset(markSampleMs), false);
+            if (segModel != null) segModel.SetSelected(ModelSelectionIndex(yoloCfg != null ? yoloCfg.ModelArch : ""), false);
             if (stRoiW != null)
             {
                 if (yoloCfg == null) yoloCfg = new YoloConfig();
@@ -5072,16 +5172,55 @@ partial class KillSoundApp
         UpdateEnginePreloadText();
     }
 
+    static string YoloModelName(YoloConfig cfg)
+    {
+        if (cfg != null && string.Equals(cfg.ModelArch, "fastestdet", StringComparison.OrdinalIgnoreCase)) return "FastestDet";
+        if (cfg != null && string.Equals(cfg.ModelArch, "yolo11s", StringComparison.OrdinalIgnoreCase)) return "YOLO11s";
+        if (cfg != null && string.Equals(cfg.ModelArch, "yolov8n", StringComparison.OrdinalIgnoreCase)) return "YOLOv8n";
+        return "检测模型";
+    }
+
+    static int ModelSelectionIndex(string arch)
+    {
+        if (string.Equals(arch, "yolov8n", StringComparison.OrdinalIgnoreCase)) return 0;
+        if (string.Equals(arch, "yolo11s", StringComparison.OrdinalIgnoreCase)) return 1;
+        return -1;
+    }
+
+    void ApplyModelSelection(int index)
+    {
+        if (index < 0) return;
+        if (yoloCfg == null) yoloCfg = new YoloConfig();
+        bool useYolo11s = index == 1;
+        yoloCfg.Engine = "yolo";
+        yoloCfg.ModelArch = useYolo11s ? "yolo11s" : "yolov8n";
+        yoloCfg.ModelPath = useYolo11s ? YoloConfig.ModelPathYolo11s : YoloConfig.ModelPathYoloV8n;
+        yoloCfg.InputSize = 640;
+        yoloCfg.ConfidenceThreshold = useYolo11s ? 0.700f : 0.250f;
+        yoloCfg.HeadshotConfidenceThreshold = yoloCfg.ConfidenceThreshold;
+        yoloCfg.Normalize();
+        ResetDetectionState();
+        WriteConfig();
+        ConfigureYoloRuntime();
+        UpdateTopStatus();
+        string msg = "检测模型已切换：" + (useYolo11s ? "YOLO11s" : "YOLOv8n")
+            + "（输入 640，阈值 " + yoloCfg.ConfidenceThreshold.ToString("0.000") + "）";
+        Log(msg);
+        FlushLog();
+        ShowToast(useYolo11s ? "已切换 YOLO11s（约 1-2 秒加载）" : "已切换 YOLOv8n（约 1-2 秒加载）", Mh.GCheckCircle);
+    }
+
     string EngineUiLabel()
     {
         if (yoloMarkerMode == 2)
         {
+            string model = YoloModelName(yoloCfg);
             string backend = yoloBackendLabel;
-            return string.IsNullOrEmpty(backend) ? "YOLO 红叉" : "YOLO 红叉 · " + backend;
+            return string.IsNullOrEmpty(backend) ? model + " 红叉" : model + " 红叉 · " + backend;
         }
         if (yoloMarkerMode == 1)
             return (yoloCfg != null && yoloCfg.IsYolo && yoloCfg.LazyLoad && yoloPipeline == null)
-                ? "YOLO 按需加载（等待游戏）" : "YOLO 初始化中";
+                ? YoloModelName(yoloCfg) + " 按需加载（等待游戏）" : YoloModelName(yoloCfg) + " 初始化中";
         return (yoloCfg != null && yoloCfg.IsYolo) ? "legacy 回退" : "legacy 红叉";
     }
 
@@ -5128,10 +5267,11 @@ partial class KillSoundApp
 
         if (lblYoloInfo != null && yoloCfg != null)
         {
-            string txt = "阈值 " + yoloCfg.ConfidenceThreshold.ToString("0.00")
-                + " · 窗口 " + yoloCfg.Hits + "/" + yoloCfg.Window
-                + " · 队列 " + yoloCfg.QueueCapacity + "\r\n"
-                + "冷却 " + yoloCfg.CooldownMs + "ms · 再武装 " + yoloCfg.RearmMs + "ms\r\n"
+            string txt = "模型 " + YoloModelName(yoloCfg) + " · 输入 " + yoloCfg.InputSize
+                + " · 阈值 " + yoloCfg.ConfidenceThreshold.ToString("0.000")
+                + "/" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000") + "\r\n"
+                + "窗口 " + yoloCfg.Hits + "/" + yoloCfg.Window + " · 队列 " + yoloCfg.QueueCapacity
+                + " · 冷却 " + yoloCfg.CooldownMs + "ms · 再武装 " + yoloCfg.RearmMs + "ms\r\n"
                 + "推理模式：" + YoloModeText(yoloCfg);
             if (lblYoloInfo.Text != txt) lblYoloInfo.Text = txt;
         }
@@ -5628,7 +5768,7 @@ partial class KillSoundApp
             yoloPipeline = p;
             yoloMarkerMode = 1;
             yoloLastGameActiveAt = Environment.TickCount;
-            Log("YOLO 初始化中：模型=" + full + "  设备=" + yoloCfg.Device + "  阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00") + "  输入=" + yoloCfg.InputSize + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再武装=" + yoloCfg.RearmMs + "ms  队列=" + yoloCfg.QueueCapacity);
+            Log("YOLO 初始化中：模型=" + full + "  模型结构=" + YoloModelName(yoloCfg) + "  设备=" + yoloCfg.Device + "  阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.000") + "  爆头阈值=" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000") + "  输入=" + yoloCfg.InputSize + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再武装=" + yoloCfg.RearmMs + "ms  队列=" + yoloCfg.QueueCapacity);
             p.Start();
         }
     }
@@ -5711,7 +5851,8 @@ partial class KillSoundApp
         if (epoch != yoloEpoch) return;
         yoloBackendLabel = YoloBackendShortLabel(backendSummary);
         yoloMarkerMode = 2;
-        YoloLog("YOLO 红叉识别已启用：后端=" + backendSummary + "  生效=yolo（配置设备=" + yoloCfg.Device + "，阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00") + "）");
+        string activeModel = yoloPipeline != null ? yoloPipeline.ModelKindName : YoloModelName(yoloCfg);
+        YoloLog("YOLO 红叉识别已启用：后端=" + backendSummary + "  模型结构=" + activeModel + "  生效=yolo（配置设备=" + yoloCfg.Device + "，阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.000") + "，爆头阈值=" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000") + "）");
         try
         {
             if (IsHandleCreated && !IsDisposed)
@@ -5766,10 +5907,12 @@ partial class KillSoundApp
         if (yoloCfg == null) yoloCfg = new YoloConfig();
         string model = yoloCfg.ModelPath;
         try { model = yoloCfg.ResolveModelPath(Application.StartupPath); } catch { }
-        Log("识别引擎配置：" + yoloCfg.Engine + "（当前生效 " + EffectiveYoloText() + "）  模型=" + model);
+        Log("识别引擎配置：" + yoloCfg.Engine + "（当前生效 " + EffectiveYoloText() + "）  模型=" + model
+            + "  配置模型结构=" + yoloCfg.ModelArch);
         if (!yoloCfg.IsYolo) { Log("YOLO 未启用：识别引擎=legacy（红叉走旧算法）"); return; }
         Rectangle yr = YoloRoiRect();
-        Log("YOLO 配置：设备=" + yoloCfg.Device + "（auto=优先CUDA，其次DirectML，失败回退CPU）  置信度阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.00")
+        Log("YOLO 配置：设备=" + yoloCfg.Device + "（auto=优先CUDA，其次DirectML，失败回退CPU）  置信度阈值=" + yoloCfg.ConfidenceThreshold.ToString("0.000")
+            + "  爆头阈值=" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000")
             + "  输入尺寸=" + yoloCfg.InputSize + "x" + yoloCfg.InputSize
             + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再次武装=" + yoloCfg.RearmMs + "ms  队列容量=" + yoloCfg.QueueCapacity
             + "  推理模式=" + YoloModeText(yoloCfg)
@@ -6688,8 +6831,7 @@ partial class KillSoundApp
 
             if (overlay != null && overlay.Visible)
             {
-                string desc = UseFeedNow() ? " | " + slotDesc : " | 标记 " + (MarkerShownNow() ? "有" : "无");
-                overlay.SetText("击杀 " + killCount + "（爆头 " + headshotCount + "）" + desc + " | " + lastAvgMs.ToString("0") + "ms");
+                overlay.SetStatus(enabled, killCount, headshotCount, lastAvgMs);
             }
             if (calBoxesShown) UpdateBoxes();
         }

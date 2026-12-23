@@ -19,17 +19,20 @@ namespace CrosshairYolo
         private static readonly object Sync = new object();
         private static string _selectedStack;
 
+        // Current YOLOv8n/YOLO11s models do not use cuDNN advanced ops or NVRTC
+        // runtime compilation; those optional files are not shipped. Keep the
+        // precompiled/runtime-compiled engine packs and heuristic loader because
+        // removing them slows fixed-shape convolution inference from ~10ms to ~35ms.
         private static readonly string[] CudaRequired =
         {
             "onnxruntime.dll", "onnxruntime_providers_cuda.dll", "onnxruntime_providers_shared.dll",
             "concrt140.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll",
-            "cudnn64_9.dll", "cudnn_adv64_9.dll", "cudnn_cnn64_9.dll",
+            "cudnn64_9.dll", "cudnn_cnn64_9.dll",
             "cudnn_engines_precompiled64_9.dll", "cudnn_engines_runtime_compiled64_9.dll",
             "cudnn_graph64_9.dll", "cudnn_heuristic64_9.dll", "cudnn_ops64_9.dll",
             "cufft64_11.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
-            "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "nvJitLink_120_0.dll",
-            "nvrtc-builtins64_128.dll", "nvrtc64_120_0.dll", "vccorlib140.dll",
-            "vcruntime140.dll", "vcruntime140_1.dll", "zlibwapi.dll"
+            "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+            "vccorlib140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "zlibwapi.dll"
         };
 
         private static readonly string[] DmlRequired =

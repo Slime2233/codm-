@@ -1,6 +1,8 @@
 # 准星红叉 YOLO：数据、训练、导出与验收
 
-本目录是桌面程序 **红叉识别模型** 的训练/导出工具，不参与桌面程序运行。桌面程序只需要导出的 `models\crosshair.onnx`（ONNX Runtime C#）。
+> 本目录保留的是 YOLO11s 的历史训练、导出与离线评估资料；v2.6.4 仍默认使用 YOLO11s，v2.6.2 起另提供可切换的 YOLOv8n 模型。YOLOv8n 全量重训的素材/结果不在本仓库内。模型文件因 v2.6 的多模型布局重命名为 `models\crosshair_yolo11s.onnx`，本文和脚本中的路径已同步。
+
+本目录是桌面程序 **红叉识别模型** 的训练/导出工具，不参与桌面程序运行。桌面程序只需要导出的 `models\crosshair_yolo11s.onnx`（ONNX Runtime C#）。
 
 > 程序默认引擎为 `yolo`；模型缺失、ONNX Runtime 初始化失败或推理连续异常时，会写日志并自动回到 `legacy` 旧红叉算法。可用 `config.ini` 的 `[准星YOLO] 引擎=legacy` 强制走旧算法。
 
@@ -105,7 +107,7 @@ python train_crosshair.py `
 ```powershell
 python export_onnx.py `
   --weights E:\DSHgkq\redx-yolo\runs\crosshair\weights\best.pt `
-  --out ..\models\crosshair.onnx
+  --out ..\models\crosshair_yolo11s.onnx
 ```
 
 `export_onnx.py` 固定 `nms=False / dynamic=False / batch=1 / opset=17 / simplify=True`，随后用 ONNX Runtime CPU 校验：输入必须是 `[1,3,640,640]`，输出必须是 `[1,6,8400]`（或 `[1,8400,6]`），并实际跑一次推理。桌面程序的 C# 解码器会拒绝不匹配的模型。
@@ -113,8 +115,8 @@ python export_onnx.py `
 ### 离线评估
 
 ```powershell
-python evaluate_onnx.py --model ..\models\crosshair.onnx --data E:\DSHgkq\redx-yolo\dataset\data.yaml --split val --out-json ..\logs\eval_val.json --out-csv ..\logs\eval_val_thresholds.csv --out-details ..\logs\eval_val_details.csv
-python evaluate_onnx.py --model ..\models\crosshair.onnx --data E:\DSHgkq\redx-yolo\dataset\data.yaml --split test --out-json ..\logs\eval_test.json --out-csv ..\logs\eval_test_thresholds.csv --out-details ..\logs\eval_test_details.csv
+python evaluate_onnx.py --model ..\models\crosshair_yolo11s.onnx --data E:\DSHgkq\redx-yolo\dataset\data.yaml --split val --out-json ..\logs\eval_val.json --out-csv ..\logs\eval_val_thresholds.csv --out-details ..\logs\eval_val_details.csv
+python evaluate_onnx.py --model ..\models\crosshair_yolo11s.onnx --data E:\DSHgkq\redx-yolo\dataset\data.yaml --split test --out-json ..\logs\eval_test.json --out-csv ..\logs\eval_test_thresholds.csv --out-details ..\logs\eval_test_details.csv
 ```
 
 评估口径：
@@ -125,7 +127,7 @@ python evaluate_onnx.py --model ..\models\crosshair.onnx --data E:\DSHgkq\redx-y
 
 ### 部署到桌面程序
 
-把导出的 ONNX 放到程序根目录 `models\crosshair.onnx`（或修改 `config.ini` 的 `[准星YOLO] 模型路径`）。程序启动日志应打印：
+把导出的 ONNX 放到程序根目录 `models\crosshair_yolo11s.onnx`（或修改 `config.ini` 的 `[准星YOLO] 模型路径`）。程序启动日志应打印：
 
 - `识别引擎配置：yolo ... 模型=...`
 - `YOLO 模型加载成功：... 后端=CUDAExecutionProvider/CPUExecutionProvider ...`
@@ -134,9 +136,9 @@ python evaluate_onnx.py --model ..\models\crosshair.onnx --data E:\DSHgkq\redx-y
 ## 4. 本工作区实际训练记录
 
 1. **v1（仅清晰红叉样本）**：`yolo11s.pt` 从零训练，`imgsz=640, batch=8, workers=0, epochs=150`、早停 patience=30；实际在第 103 轮早停，最佳权重为第 73 轮。验证集 P=0.966、R=0.994、mAP50=0.992、mAP50-95=0.991；分类别 mAP50-95：普通 0.982、爆头 1.000。该模型用于发现粉/紫瞄准镜素材上的标注缺口。
-2. **v2（加入粉/紫瞄准镜击杀正样本）**：以上一步 `best.pt` 为初始权重，在 `dataset_v2` 上微调：`epochs=50, lr0=0.003, batch=8, workers=0, patience=20`；实际 45 轮早停，最佳第 25 轮。验证集 P=0.978、R=0.989、mAP50=0.997、mAP50-95=0.995；分类别 mAP50-95：普通 0.990、爆头 1.000。最终交付 `models\crosshair.onnx` 来自此 v2 模型。
+2. **v2（加入粉/紫瞄准镜击杀正样本）**：以上一步 `best.pt` 为初始权重，在 `dataset_v2` 上微调：`epochs=50, lr0=0.003, batch=8, workers=0, patience=20`；实际 45 轮早停，最佳第 25 轮。验证集 P=0.978、R=0.989、mAP50=0.997、mAP50-95=0.995；分类别 mAP50-95：普通 0.990、爆头 1.000。最终交付 `models\crosshair_yolo11s.onnx` 来自此 v2 模型。
 3. **阈值**：程序初始默认值保持 `0.45`；按整机回放验证结果将随包 `config.ini` 调为 `0.70`（见验收报告）。
-4. 训练日志、ONNX 和两类评估脚本输出见 `E:\DSHgkq\redx-yolo\logs\`；更完整的整机回放与 10 分钟稳定性结果见上级目录 `验收报告.md`。训练脚本不修改桌面程序配置，也不自动覆盖 `models\crosshair.onnx`；请人工确认后再替换。
+4. 训练日志、ONNX 和两类评估脚本输出见 `E:\DSHgkq\redx-yolo\logs\`；更完整的整机回放与 10 分钟稳定性结果见上级目录 `验收报告.md`。训练脚本不修改桌面程序配置，也不自动覆盖 `models\crosshair_yolo11s.onnx`；请人工确认后再替换。
 
 ## 5. 复现实验索引
 

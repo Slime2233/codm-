@@ -67,6 +67,7 @@ namespace CrosshairYolo
         public bool LastDetected { get { return _lastDetected; } }
         public bool IsReady { get { return _state == StateReady; } }
         public string BackendSummary { get { CrosshairDetector d = _detector; return d != null ? d.BackendSummary : ""; } }
+        public string ModelKindName { get { CrosshairDetector d = _detector; return d != null ? d.ModelKindName : ""; } }
         public int QueueCapacity { get { return _queue.Capacity; } }
         public int QueueDepth { get { return _queue.Depth; } }
 
@@ -217,8 +218,9 @@ namespace CrosshairYolo
                     return;
                 }
                 _state = StateReady;
-                _log("YOLO 推理后端=" + detector.ActiveBackend + "；模型=" + _modelPath
-                    + "；阈值=" + _cfg.ConfidenceThreshold.ToString("0.00", CultureInfo.InvariantCulture)
+                _log("YOLO 推理后端=" + detector.ActiveBackend + "；模型结构=" + detector.ModelKindName + "；模型=" + _modelPath
+                    + "；阈值=" + _cfg.ConfidenceThreshold.ToString("0.000", CultureInfo.InvariantCulture)
+                    + "；爆头阈值=" + _cfg.HeadshotConfidenceThreshold.ToString("0.000", CultureInfo.InvariantCulture)
                     + "；输入=" + _cfg.InputSize + "；窗口=" + _cfg.Hits + "/" + _cfg.Window
                     + "；冷却=" + _cfg.CooldownMs + "ms；再武装=" + _cfg.RearmMs + "ms；队列=" + _cfg.QueueCapacity);
                 SafeCallback(delegate { _onReady(_epoch, detector.BackendSummary); });
