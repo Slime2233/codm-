@@ -137,12 +137,13 @@ namespace CrosshairYolo
         {
             if (_stopRequested || _state != StateReady || capture == null) return false;
             if (roi.Width <= 0 || roi.Height <= 0) return false;
-            // Low-usage mode deliberately drops capture frames before the queue.
+            // Capture-rate cap deliberately drops frames before the queue.
             // Returning true here means "handled, intentionally skipped" so the
             // capture loop does not report this as an enqueue failure.
-            if (_cfg.LowUsageMode)
+            int captureFps = _cfg.CaptureFps;
+            if (captureFps > 0)
             {
-                long minInterval = Stopwatch.Frequency / YoloConfig.LowUsageMaxFps;
+                long minInterval = Math.Max(1L, Stopwatch.Frequency / captureFps);
                 if (generation == _lastAcceptedGeneration &&
                     captureTicks - _lastAcceptedCaptureTicks < minInterval)
                     return true;
@@ -200,9 +201,10 @@ namespace CrosshairYolo
         {
             if (_stopRequested || _state != StateReady || source == null) return false;
             if (roi.Width <= 0 || roi.Height <= 0) return false;
-            if (_cfg.LowUsageMode)
+            int captureFps = _cfg.CaptureFps;
+            if (captureFps > 0)
             {
-                long minInterval = Stopwatch.Frequency / YoloConfig.LowUsageMaxFps;
+                long minInterval = Math.Max(1L, Stopwatch.Frequency / captureFps);
                 if (generation == _lastAcceptedGeneration &&
                     captureTicks - _lastAcceptedCaptureTicks < minInterval)
                     return true;

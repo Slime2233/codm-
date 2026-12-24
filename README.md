@@ -1,4 +1,4 @@
-# CODM 击杀音效助手 · v2.7.0-performance（自适应抓屏 / DXGI / 后台日志 · 默认 YOLO11s · 轻量玻璃 HUD）
+# CODM 击杀音效助手 · v2.7.1-performance（截图速率滑条 / 自适应抓屏 / DXGI / 后台日志 · 默认 YOLO11s · 轻量玻璃 HUD）
 
 只做「截屏识别红叉 → 播放击杀/爆头音效」的 Windows 桌面工具。不读取游戏内存、不注入游戏进程、不修改游戏文件、不模拟键鼠操作。
 
@@ -6,14 +6,16 @@
 
 ## 下载
 
-前往 [Releases](https://github.com/Slime2233/codm-/releases/latest) 下载最新的 v2.7.0-performance 完整便携包：
+前往 [Releases](https://github.com/Slime2233/codm-/releases/latest) 下载最新的 v2.7.1-performance 完整便携包：
 
-- `CODM-KillSound-Assistant-v2.7.0-performance-win-x64-portable.zip`（1,529,569,176 字节，约 1.53 GB）
-- 同一 Release 附 `SHA256SUMS.txt`；ZIP 的 SHA-256 为 `997bb33c1f31b4df856689d0c64560fd89973a4e7b46f95a290cd68f43d96fd2`
+- `CODM-KillSound-Assistant-v2.7.1-performance-win-x64-portable.zip`（1,529,572,385 字节，约 1.53 GB）
+- 同一 Release 附 `SHA256SUMS.txt`；ZIP 的 SHA-256 为 `8b0b504ab6d2b3a9c945a21cac8acd1b939d15f3b41a939b749a0faedba3af45`
 - 解压到新目录后运行 `击杀音效助手.exe`，不要只复制 exe
 - 源码仓库不包含 CUDA/DirectML 原生运行库和游戏音效；完整运行请使用 Release 便携包
 
-**v2.7.0-performance 变更（全部 8 项性能优化）：** 抓屏线程由固定 6ms 改为自适应采样：常态 16ms、无前台游戏 33ms，只在红叉/击杀栏/瞄准 HUD/YOLO 候选窗口升到快速间隔，并用 64 位帧指纹跳过未变化帧（线程优先级 AboveNormal）；移除全局 `timeBeginPeriod(1)`，改用进程内高分辨率可等待计时器；抓屏改为 DXGI Desktop Duplication，GDI 回退使用直接 `BitBlt(SourceCopy|CaptureBlt)`；热路径去掉 GDI+ `DrawImage`，一次锁定位图后直接最近邻/面积采样，YOLO ROI 拷贝复用同一把锁；瞄准 HUD 扫描与击杀栏计数/触发/配对移入抓屏线程，界面读取只读状态快照；音效库监视改为 FileSystemWatcher + 8 秒后台兜底，不再每秒在 UI 线程全量遍历；日志改为后台持久队列、8MB 轮转（保留 2 个备份），逐帧诊断日志默认关闭并可在「检测开关 → 调试日志」打开；去掉 UI 回调中的强制压缩 GC 与 `SetProcessWorkingSetSize`，空闲释放只在后台请求非阻塞回收。模型、输入尺寸、阈值、门控、CUDA/DirectML/CPU 选择、音效与 legacy 回退逻辑均保持不变。
+**v2.7.1-performance 变更：** 识别页「检测开关」中的「低占用优先」开关改为「截图速率」：新增 0~240fps 自定义滑条，以及「不限 / 30 / 60 / 120fps」快捷按钮；0=不额外限制（沿用自适应抓屏），1~240 同时驱动 YOLO 抓屏节拍并限制送入 YOLO 管线的截图帧率。`config.ini` 使用 `[准星YOLO] 截图速率=0~240`；旧键 `低占用模式=1/0` 仍兼容（1→30fps，0→不限），写回时迁移为新键。拖动滑条即时生效，松开/点击按钮后保存；不改变模型、阈值、门控、后端选择或音效逻辑。
+
+**v2.7.0-performance 历史变更（全部 8 项性能优化）：** 抓屏线程由固定 6ms 改为自适应采样：常态 16ms、无前台游戏 33ms，只在红叉/击杀栏/瞄准 HUD/YOLO 候选窗口升到快速间隔，并用 64 位帧指纹跳过未变化帧（线程优先级 AboveNormal）；移除全局 `timeBeginPeriod(1)`，改用进程内高分辨率可等待计时器；抓屏改为 DXGI Desktop Duplication，GDI 回退使用直接 `BitBlt(SourceCopy|CaptureBlt)`；热路径去掉 GDI+ `DrawImage`，一次锁定位图后直接最近邻/面积采样，YOLO ROI 拷贝复用同一把锁；瞄准 HUD 扫描与击杀栏计数/触发/配对移入抓屏线程，界面读取只读状态快照；音效库监视改为 FileSystemWatcher + 8 秒后台兜底，不再每秒在 UI 线程全量遍历；日志改为后台持久队列、8MB 轮转（保留 2 个备份），逐帧诊断日志默认关闭并可在「检测开关 → 调试日志」打开；去掉 UI 回调中的强制压缩 GC 与 `SetProcessWorkingSetSize`，空闲释放只在后台请求非阻塞回收。模型、输入尺寸、阈值、门控、CUDA/DirectML/CPU 选择、音效与 legacy 回退逻辑均保持不变。
 
 **v2.6.4 历史变更：** 小状态条（左上角 HUD）重做为轻量玻璃胶囊：自动宽度、只显示击杀 / 爆头 / 推理耗时、小绿点表示检测状态，背景为真正逐像素透明的半透明玻璃，不再显示槽位调试信息，仍点击穿透。模型、后端和检测逻辑不变。
 
@@ -23,7 +25,7 @@
 
 ## 本版精简内容
 
-v2.6.1 在 v2.6.0 基础上只优化发行体积，v2.6.2 在其基础上仅改默认模型为 YOLO11s，v2.6.3 仅把根目录托管 DLL 嵌入 exe，v2.6.4 仅重做小状态条外观，v2.7.0-performance 做抓屏与线程/日志/GC 性能优化；**没有改变模型切换、门控、阈值、后端选择或检测逻辑**：
+v2.6.1 在 v2.6.0 基础上只优化发行体积，v2.6.2 在其基础上仅改默认模型为 YOLO11s，v2.6.3 仅把根目录托管 DLL 嵌入 exe，v2.6.4 仅重做小状态条外观，v2.7.0-performance 做抓屏与线程/日志/GC 性能优化，v2.7.1-performance 将低占用开关改为截图速率滑条；**没有改变模型切换、门控、阈值、后端选择或检测逻辑**：
 
 - Release 精简包删除不参与运行的训练资料、历史模型、历史验收记录、预览图、运行日志。
 - 删除当前 YOLOv8n/YOLO11s 模型不使用的 cuDNN advanced 与 NVRTC/NVJitLink 组件。
@@ -46,6 +48,13 @@ v2.6.1 在 v2.6.0 基础上只优化发行体积，v2.6.2 在其基础上仅改�
 额外测试：临时移走 `runtime\cuda` 后，`执行设备=auto` 仍自动回退到 `DmlExecutionProvider`，YOLOv8n 实际推理约 7.2 ms；DirectML/CPU 回退逻辑也未被破坏。
 
 小状态条 HUD 的透明胶囊截图测试覆盖深色与浅色背景：背景可透出、文字可读、自动宽度约 210px、无槽位调试字符串；窗口使用逐像素透明和点击穿透。
+
+**v2.7.1-performance 本机验证（未改模型/阈值/门控/后端）：**
+
+- 配置解析通过：`截图速率`、旧键 `低占用模式` 兼容映射（1→30fps / 0→不限）、新键优先、0~240 范围限制、`AppendConfig` 只写新键、自适应抓屏节拍 override 测试全部通过。
+- 界面验证：截图速率滑条与「不限 / 30 / 60 / 120fps」快捷按钮布局正常；点击 60fps 后按钮高亮、顶栏/参数文本、Toast 和配置均即时更新；滑条自定义位置可保存非预设值（测试 100fps）；测试后已恢复 `截图速率=0`。
+- 打包后的 `击杀音效助手.exe --test --test-seconds=4` 启动/退出冒烟测试通过，日志打印 `截图速率=不限（自适应抓屏）`。
+- 未重新跑 RTX 3060 Ti 模型推理/完整回放；模型、输入尺寸、阈值、门控、CUDA/DirectML/CPU 选择与 legacy 回退未改。
 
 **v2.7.0-performance 本机验证（未改模型/阈值/门控）：**
 
@@ -120,7 +129,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\源码\build.ps1 -CheckOnl
 
 ## 历史资料
 
-`训练/` 保留 YOLO11s 的训练、ONNX 导出和离线评估脚本；`验收报告.md`、`验收记录/`、`预览/` 与 `其他电脑运行要求.txt` 是 v2.1.3 时代的历史记录，不会被放进 v2.7.0-performance 精简包。v2.7.0 默认的 YOLO11s 模型与仓库中的 `models\crosshair_yolo11s.onnx` 相同（SHA-256 `1DB4D5D2456E4C7D035D7B0A6D56C85F502D6CC6FCEEF86DDA9C1E6E1F02B8AE`）。历史说明中旧模型名 `models\crosshair.onnx` 已重命名为 `models\crosshair_yolo11s.onnx`；训练脚本已同步这一路径。
+`训练/` 保留 YOLO11s 的训练、ONNX 导出和离线评估脚本；`验收报告.md`、`验收记录/`、`预览/` 与 `其他电脑运行要求.txt` 是 v2.1.3 时代的历史记录，不会被放进 v2.7.1-performance 精简包。v2.7.1 默认的 YOLO11s 模型与仓库中的 `models\crosshair_yolo11s.onnx` 相同（SHA-256 `1DB4D5D2456E4C7D035D7B0A6D56C85F502D6CC6FCEEF86DDA9C1E6E1F02B8AE`）。历史说明中旧模型名 `models\crosshair.onnx` 已重命名为 `models\crosshair_yolo11s.onnx`；训练脚本已同步这一路径。
 
 ## 许可证与声明
 

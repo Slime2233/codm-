@@ -35,9 +35,10 @@ sealed class CaptureCadence
         Volatile.Write(ref fastUntil, 0);
     }
 
-    public int NextWait(bool gameActive, int spentMs)
+    public int NextWait(bool gameActive, int spentMs, int normalOverrideMs = -1)
     {
-        int interval = !gameActive ? IdleMs : (IsFast() ? FastMs : NormalMs);
+        int normal = normalOverrideMs > 0 ? normalOverrideMs : NormalMs;
+        int interval = !gameActive ? IdleMs : (IsFast() ? Math.Min(FastMs, normal) : normal);
         if (interval < 1) interval = 1;
         int wait = interval - spentMs;
         return wait < 0 ? 0 : wait;

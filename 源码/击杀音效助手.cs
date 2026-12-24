@@ -942,11 +942,12 @@ class MhToggleRow : Control
 
 class MhSliderRow : Control
 {
-    public string Title = "", Desc = "", Suffix = "";
+    public string Title = "", Desc = "", Suffix = "", ZeroLabel = "";
     public int Min = 0, Max = 100, Step = 1, Value = 0;
     public bool ShowValue = true;
-    bool dragging, hover;
+    bool dragging, hover, dragChanged;
     public event EventHandler ValueChanged;
+    public event EventHandler ValueCommitted;
 
     public MhSliderRow()
     {
@@ -979,33 +980,54 @@ class MhSliderRow : Control
     }
     protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    void RaiseCommitted()
+    {
+        if (ValueCommitted != null) ValueCommitted(this, EventArgs.Empty);
+    }
     protected override void OnMouseDown(MouseEventArgs e)
     {
         if (e.Button == MouseButtons.Left && Enabled)
         {
-            Focus(); dragging = true; Capture = true;
+            Focus(); dragging = true; dragChanged = false; Capture = true;
+            int before = Value;
             SetValue(ValueAt(e.X), true);
+            dragChanged = Value != before;
         }
         base.OnMouseDown(e);
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (dragging) SetValue(ValueAt(e.X), true);
+        if (dragging)
+        {
+            int before = Value;
+            SetValue(ValueAt(e.X), true);
+            if (Value != before) dragChanged = true;
+        }
         base.OnMouseMove(e);
     }
-    protected override void OnMouseUp(MouseEventArgs e) { dragging = false; Capture = false; base.OnMouseUp(e); }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        bool committed = dragChanged;
+        dragging = false; dragChanged = false; Capture = false;
+        if (committed) RaiseCommitted();
+        base.OnMouseUp(e);
+    }
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         int mult = (ModifierKeys & Keys.Shift) != 0 ? 10 : 1;
+        int before = Value;
         SetValue(Value + (e.Delta > 0 ? Step : -Step) * mult, true);
+        if (Value != before) RaiseCommitted();
         base.OnMouseWheel(e);
     }
     protected override bool IsInputKey(Keys keyData) { return keyData == Keys.Left || keyData == Keys.Right || base.IsInputKey(keyData); }
     protected override void OnKeyDown(KeyEventArgs e)
     {
         int mult = e.Shift ? 10 : 1;
+        int before = Value;
         if (e.KeyCode == Keys.Left) { SetValue(Value - Step * mult, true); e.Handled = true; }
         else if (e.KeyCode == Keys.Right) { SetValue(Value + Step * mult, true); e.Handled = true; }
+        if (Value != before) RaiseCommitted();
         base.OnKeyDown(e);
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -1036,7 +1058,9 @@ class MhSliderRow : Control
         if (ShowValue)
         {
             Rectangle vr = new Rectangle(Width - 74, Height - 34, 72, 30);
-            string vs = Value + (Suffix.Length > 0 ? " " + Suffix : "");
+            string vs = (Value == 0 && !string.IsNullOrEmpty(ZeroLabel))
+                ? ZeroLabel
+                : Value + (Suffix.Length > 0 ? " " + Suffix : "");
             Mh.TextRight(g, vs, Mh.F11B, vr, Enabled ? Mh.Text : Mh.Faint);
         }
     }
@@ -2406,7 +2430,9 @@ sealed partial class KillSoundApp : Form
     bool libChipsDirty = true;
     // 页 1 识别
     MhCard cardSwitches, cardResp;
-    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowDebugLog, rowNudgeMark;
+    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowDebugLog, rowNudgeMark;
+    MhSliderRow sldCaptureRate;
+    MhButton btnFpsUnlimited, btnFps30, btnFps60, btnFps120;
     MhSegmented segSample, segModel;
     MhButton btnResetState;
     Label lblPresetTitle;
@@ -4692,22 +4718,41 @@ partial class KillSoundApp
         rowSwitchBoxes = new MhToggleRow { Title = "显示检测框", Desc = "", Glyph = Mh.G(Mh.GTarget) };
         rowSwitchOverlay = new MhToggleRow { Title = "小状态条", Desc = "", Glyph = Mh.G(Mh.GMonitor) };
         rowForeground = new MhToggleRow { Title = "仅游戏前台检测", Desc = "", Glyph = Mh.G(Mh.GGame) };
-        rowLowUsage = new MhToggleRow { Title = "低占用优先", Desc = "开：YOLO 限 30fps；关：低延迟优先", Glyph = Mh.G(Mh.GPulse) };
         rowDebugLog = new MhToggleRow { Title = "调试日志", Desc = "默认关；开启后记录逐帧诊断，写入运行日志.txt", Glyph = Mh.G(Mh.GPulse) };
         tip.SetToolTip(rowSwitchSound, "关闭后只识别不播放（静音）");
         tip.SetToolTip(rowSwitchBoxes, "显示 YOLO 检测区域（点击穿透）；legacy 回退时显示旧版检测框");
         tip.SetToolTip(rowSwitchOverlay, "左上角轻量玻璃状态条：击杀数 / 爆头数 / 耗时");
         tip.SetToolTip(rowForeground, "仅当 UnityWndClass 游戏窗口在前台时识别；切出游戏自动暂停");
-        tip.SetToolTip(rowLowUsage, "开：YOLO 最多 30fps，降低显卡占用，触发确认略慢；关：不限推理帧率，低延迟优先。切换立即生效。");
         tip.SetToolTip(rowDebugLog, "默认关闭。开启后才会写入 [跟踪]/[高射速大框] 等逐帧诊断，仍由后台异步写入并自动轮转。");
         cardSwitches.Controls.Add(rowSwitchSound); cardSwitches.Controls.Add(rowSwitchBoxes);
         cardSwitches.Controls.Add(rowSwitchOverlay); cardSwitches.Controls.Add(rowForeground);
-        cardSwitches.Controls.Add(rowLowUsage); cardSwitches.Controls.Add(rowDebugLog);
+
+        sldCaptureRate = new MhSliderRow
+        {
+            Title = "截图速率",
+            Desc = "0=不限；常用 30 / 60 / 120fps",
+            Min = 0, Max = YoloConfig.MaxCaptureFps, Step = 1, Suffix = "fps", ZeroLabel = "不限",
+            Value = yoloCfg != null ? Math.Max(0, Math.Min(YoloConfig.MaxCaptureFps, yoloCfg.CaptureFps)) : 0
+        };
+        sldCaptureRate.ValueChanged += delegate { if (!uiReady || uiSyncing) return; ApplyCaptureRatePreview(sldCaptureRate.Value); };
+        sldCaptureRate.ValueCommitted += delegate { if (!uiReady || uiSyncing) return; CommitCaptureRateFromUi(sldCaptureRate.Value); };
+        tip.SetToolTip(sldCaptureRate, "YOLO 截图/推理帧率上限：0=不限（自适应抓屏），1~240 可自定义；拖动即时生效，松开后保存。");
+        cardSwitches.Controls.Add(sldCaptureRate);
+
+        btnFpsUnlimited = Btn(cardSwitches, "不限", 0, MhButtonKind.Soft, delegate { SetCaptureRateFromUi(0); });
+        btnFps30 = Btn(cardSwitches, "30fps", 0, MhButtonKind.Soft, delegate { SetCaptureRateFromUi(30); });
+        btnFps60 = Btn(cardSwitches, "60fps", 0, MhButtonKind.Soft, delegate { SetCaptureRateFromUi(60); });
+        btnFps120 = Btn(cardSwitches, "120fps", 0, MhButtonKind.Soft, delegate { SetCaptureRateFromUi(120); });
+        btnFpsUnlimited.Font = btnFps30.Font = btnFps60.Font = btnFps120.Font = Mh.F9;
+        tip.SetToolTip(btnFpsUnlimited, "不限制额外截图速率（沿用自适应抓屏）");
+        tip.SetToolTip(btnFps30, "YOLO 截图速率上限 30fps");
+        tip.SetToolTip(btnFps60, "YOLO 截图速率上限 60fps");
+        tip.SetToolTip(btnFps120, "YOLO 截图速率上限 120fps");
+        cardSwitches.Controls.Add(rowDebugLog);
         rowSwitchSound.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; soundEnabled = rowSwitchSound.Checked; Log(soundEnabled ? "已启用声音" : "已关闭声音"); WriteConfig(); ShowToast(soundEnabled ? "已启用声音" : "已静音（只识别不播放）", soundEnabled ? Mh.GVolume : Mh.GMute); };
         rowSwitchBoxes.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetBoxes(rowSwitchBoxes.Checked); ShowToast(rowSwitchBoxes.Checked ? "已显示检测框" : "已隐藏检测框", Mh.GTarget); };
         rowSwitchOverlay.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetOverlay(rowSwitchOverlay.Checked); };
         rowForeground.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; OnAdvancedChanged(); };
-        rowLowUsage.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; ApplyLowUsageModeFromUi(rowLowUsage.Checked); };
         rowDebugLog.CheckedChanged += delegate
         {
             if (!uiReady || uiSyncing) return;
@@ -4877,7 +4922,7 @@ partial class KillSoundApp
 
         cardAbout = NewCard(page, "关于");
         lblAboutName = Lbl(cardAbout, "CODM 击杀音效助手", Mh.Text, Mh.F15B);
-        lblAboutVer = Lbl(cardAbout, "v2.7.0-performance · 自适应抓屏 / DXGI / 后台日志 · 默认 YOLO11s", Mh.Muted, Mh.F9);
+        lblAboutVer = Lbl(cardAbout, "v2.7.1-performance · 截图速率 · 自适应抓屏 / DXGI / 后台日志 · 默认 YOLO11s", Mh.Muted, Mh.F9);
         lblAboutHint = Lbl(cardAbout, "只保留击杀音效与爆头音效：截屏识别 + 低延迟播放，不注入游戏、不读内存。\r\n关闭窗口会缩到托盘继续检测，双击托盘图标可重新打开。", Mh.Muted, Mh.F9, true);
     }
 
@@ -4984,13 +5029,21 @@ partial class KillSoundApp
     void LayoutRecognizePage(int pw)
     {
         int gap = 14, colW = (pw - gap) / 2, rightX = colW + gap, rightW = pw - colW - gap;
-        cardSwitches.SetBounds(0, 0, colW, 446);
+        cardSwitches.SetBounds(0, 0, colW, 492);
         cardResp.SetBounds(rightX, 0, rightW, 182);
         cardYoloInfo.SetBounds(rightX, 196, rightW, 196);
 
         int w = colW - 52, rw = rightW - 52;
-        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowDebugLog };
+        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground };
         for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(26, 64 + i * 60, w, 52);
+        if (sldCaptureRate != null) sldCaptureRate.SetBounds(26, 304, w, 62);
+        int fpsGap = 8, fpsW = Math.Max(58, (w - fpsGap * 3) / 4);
+        int fpsY = 372, fpsH = 32;
+        if (btnFpsUnlimited != null) btnFpsUnlimited.SetBounds(26, fpsY, fpsW, fpsH);
+        if (btnFps30 != null) btnFps30.SetBounds(26 + (fpsW + fpsGap), fpsY, fpsW, fpsH);
+        if (btnFps60 != null) btnFps60.SetBounds(26 + (fpsW + fpsGap) * 2, fpsY, fpsW, fpsH);
+        if (btnFps120 != null) btnFps120.SetBounds(26 + (fpsW + fpsGap) * 3, fpsY, fpsW, fpsH);
+        if (rowDebugLog != null) rowDebugLog.SetBounds(26, 410, w, 52);
 
         lblPresetTitle.SetBounds(26, 54, rw, 20);
         segSample.SetBounds(26, 80, rw, 40);
@@ -5197,7 +5250,8 @@ partial class KillSoundApp
             if (rowSwitchBoxes != null) rowSwitchBoxes.SetChecked(calBoxesShown, false);
             if (rowSwitchOverlay != null) rowSwitchOverlay.SetChecked(overlay != null && !overlay.IsDisposed && overlay.Visible, false);
             if (rowForeground != null) rowForeground.SetChecked(mpForegroundOnly, false);
-            if (rowLowUsage != null) rowLowUsage.SetChecked(yoloCfg != null && yoloCfg.LowUsageMode, false);
+            if (sldCaptureRate != null) sldCaptureRate.SetValue(yoloCfg != null ? yoloCfg.CaptureFps : 0, false);
+            UpdateCaptureRateButtons();
             if (rowDebugLog != null) rowDebugLog.SetChecked(debugLogEnabled, false);
             if (segSample != null) segSample.SetSelected(NearestSamplePreset(markSampleMs), false);
             if (segModel != null) segModel.SetSelected(ModelSelectionIndex(yoloCfg != null ? yoloCfg.ModelArch : ""), false);
@@ -5311,25 +5365,61 @@ partial class KillSoundApp
         return (yoloCfg != null && yoloCfg.IsYolo) ? "legacy 回退" : "legacy 红叉";
     }
 
-    static string YoloModeText(YoloConfig cfg)
+    static string CaptureRateText(YoloConfig cfg)
     {
-        return cfg != null && cfg.LowUsageMode
-            ? "低占用优先（YOLO 最高 " + YoloConfig.LowUsageMaxFps + "fps）"
-            : "低延迟优先（不限推理帧率）";
+        int fps = cfg != null ? cfg.CaptureFps : 0;
+        return fps <= 0 ? "不限（自适应抓屏）" : fps + "fps";
     }
 
-    void ApplyLowUsageModeFromUi(bool lowUsage)
+    static void SetRateButton(MhButton b, bool selected)
+    {
+        if (b == null) return;
+        if (b.Selected != selected) { b.Selected = selected; b.Invalidate(); }
+    }
+
+    void UpdateCaptureRateButtons()
+    {
+        int fps = yoloCfg != null ? yoloCfg.CaptureFps : 0;
+        SetRateButton(btnFpsUnlimited, fps == 0);
+        SetRateButton(btnFps30, fps == 30);
+        SetRateButton(btnFps60, fps == 60);
+        SetRateButton(btnFps120, fps == 120);
+    }
+
+    void ApplyCaptureRatePreview(int fps)
     {
         if (yoloCfg == null) yoloCfg = new YoloConfig();
-        if (yoloCfg.LowUsageMode == lowUsage) return;
-        yoloCfg.LowUsageMode = lowUsage;
+        fps = Math.Max(0, Math.Min(YoloConfig.MaxCaptureFps, fps));
+        if (yoloCfg.CaptureFps == fps)
+        {
+            UpdateCaptureRateButtons();
+            return;
+        }
+        yoloCfg.CaptureFps = fps;
+        if (sldCaptureRate != null && sldCaptureRate.Value != fps) sldCaptureRate.SetValue(fps, false);
+        UpdateCaptureRateButtons();
+    }
+
+    void CommitCaptureRateFromUi(int fps)
+    {
+        if (!uiReady || uiSyncing) return;
+        if (yoloCfg == null) yoloCfg = new YoloConfig();
+        ApplyCaptureRatePreview(fps);
+        // Save and reset transient state once after the drag/click completes.
         WriteConfig();
         ResetDetectionState();
-        Log("YOLO 推理模式已切换：" + YoloModeText(yoloCfg));
+        Log("YOLO 截图速率已切换：" + CaptureRateText(yoloCfg));
         UpdateTopStatus();
         FlushLog();
-        ShowToast(lowUsage ? "已切换为低占用优先（YOLO 限30fps）" : "已切换为低延迟优先（不限帧率）",
-            lowUsage ? Mh.GPulse : Mh.GTarget);
+        ShowToast("截图速率：" + CaptureRateText(yoloCfg), Mh.GPulse);
+    }
+
+    void SetCaptureRateFromUi(int fps)
+    {
+        if (!uiReady || uiSyncing) return;
+        if (yoloCfg == null) yoloCfg = new YoloConfig();
+        ApplyCaptureRatePreview(fps);
+        CommitCaptureRateFromUi(yoloCfg.CaptureFps);
     }
 
     static string YoloBackendShortLabel(string backendSummary)
@@ -5359,7 +5449,7 @@ partial class KillSoundApp
                 + "/" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000") + "\r\n"
                 + "窗口 " + yoloCfg.Hits + "/" + yoloCfg.Window + " · 队列 " + yoloCfg.QueueCapacity
                 + " · 冷却 " + yoloCfg.CooldownMs + "ms · 再武装 " + yoloCfg.RearmMs + "ms\r\n"
-                + "推理模式：" + YoloModeText(yoloCfg);
+                + "截图速率：" + CaptureRateText(yoloCfg);
             if (lblYoloInfo.Text != txt) lblYoloInfo.Text = txt;
         }
         if (lblRoiInfo != null && yoloCfg != null)
@@ -6024,7 +6114,7 @@ partial class KillSoundApp
             + "  爆头阈值=" + yoloCfg.HeadshotConfidenceThreshold.ToString("0.000")
             + "  输入尺寸=" + yoloCfg.InputSize + "x" + yoloCfg.InputSize
             + "  窗口=" + yoloCfg.Hits + "/" + yoloCfg.Window + "  冷却=" + yoloCfg.CooldownMs + "ms  再次武装=" + yoloCfg.RearmMs + "ms  队列容量=" + yoloCfg.QueueCapacity
-            + "  推理模式=" + YoloModeText(yoloCfg)
+            + "  截图速率=" + CaptureRateText(yoloCfg)
             + "  CUDA显存优化=" + (yoloCfg.CudaMemoryOptimized ? "开" : "关")
             + "  按需加载=" + (yoloCfg.LazyLoad ? ("开(" + yoloCfg.IdleUnloadSeconds + "s)") : "关"));
         Log("YOLO ROI：参考 偏移=(" + yoloCfg.RoiOffsetX + "," + yoloCfg.RoiOffsetY + ") 尺寸=" + yoloCfg.RoiWidth + "×" + yoloCfg.RoiHeight
@@ -6032,6 +6122,23 @@ partial class KillSoundApp
     }
 
     // ==================== 准星红叉检测线程 ====================
+    int EffectiveCaptureNormalMs()
+    {
+        int normal = captureNormalMs;
+        YoloConfig cfg = yoloCfg;
+        int fps = cfg != null ? cfg.CaptureFps : 0;
+        if (yoloMarkerMode == 2 && fps > 0)
+        {
+            // Let the selected YOLO screenshot rate drive the capture cadence
+            // too (e.g. 30/60/120fps), while the fast candidate window stays
+            // bounded by markSampleMs.
+            int rateMs = (int)(1000.0 / fps);
+            if (rateMs < 1) rateMs = 1;
+            normal = rateMs;
+        }
+        return Math.Max(1, normal);
+    }
+
     void StartMarkerThread()
     {
         try
@@ -6056,7 +6163,7 @@ partial class KillSoundApp
                         else captureGateActive = false;
                         bool gameActive = active && captureGateActive;
                         int spent = (int)markSw.ElapsedMilliseconds;
-                        int wait = cadence.NextWait(gameActive, spent);
+                        int wait = cadence.NextWait(gameActive, spent, EffectiveCaptureNormalMs());
                         if (wait > 0) waitTimer.Wait(wait);
                     }
                 }

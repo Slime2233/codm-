@@ -33,8 +33,11 @@ namespace CrosshairYolo
         public int CooldownMs = 200;
         public int RearmMs = 60;
         public int QueueCapacity = 2;
-        // false = low-latency (unlimited inference rate); true = low-usage (cap inference to LowUsageMaxFps).
-        public volatile bool LowUsageMode = false;
+        // 0 = no extra screenshot-rate cap (adaptive capture cadence is unchanged).
+        // 1..MaxCaptureFps = cap frames sent to the YOLO queue, and drive the
+        // capture cadence for the YOLO path. The model, thresholds and gate are
+        // not changed.
+        public volatile int CaptureFps = 0;
         // true = keep cuDNN's convolution workspace at 32 MB and grow the CUDA arena
         // only as requested. Detection model, inputs and thresholds are unchanged.
         public bool CudaMemoryOptimized = true;
@@ -44,7 +47,8 @@ namespace CrosshairYolo
         public bool LazyLoad = true;
         public int IdleUnloadSeconds = 30;
 
-        public const int LowUsageMaxFps = 30;
+        public const int MaxCaptureFps = 240;
+        public const int LegacyLowUsageFps = 30;
         public const string SectionName = "准星YOLO";
 
         public bool IsYolo { get { return string.Equals(Engine, "yolo", StringComparison.OrdinalIgnoreCase); } }
@@ -54,6 +58,7 @@ namespace CrosshairYolo
             YoloConfig c = new YoloConfig();
             if (lines == null) return c;
             bool inSection = false;
+            bool captureFpsSeen = false;
             for (int i = 0; i < lines.Length; i++)
             {
                 string raw = lines[i];
@@ -112,10 +117,24 @@ namespace CrosshairYolo
                     case "冷却毫秒": if (int.TryParse(val, out iv)) c.CooldownMs = iv; break;
                     case "再次武装毫秒": if (int.TryParse(val, out iv)) c.RearmMs = iv; break;
                     case "队列容量": if (int.TryParse(val, out iv)) c.QueueCapacity = iv; break;
+                    case "截图速率":
+                        if (int.TryParse(val, out iv)) { c.CaptureFps = iv; captureFpsSeen = true; }
+                        break;
                     case "低占用模式":
-                        c.LowUsageMode = val == "1" || val.IndexOf("低占用", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                         val.Equals("true", StringComparison.OrdinalIgnoreCase) || val.Equals("on", StringComparison.OrdinalIgnoreCase) ||
-                                         val.IndexOf("省", StringComparison.OrdinalIgnoreCase) >= 0;
+                        // Legacy key: 1/low-usage meant 30fps; 0 meant no cap.
+                        // A numeric value greater than 1 is treated as an FPS cap.
+                        if (captureFpsSeen) break;
+                        if (int.TryParse(val, out iv) && iv > 1)
+                        {
+                            c.CaptureFps = iv;
+                        }
+                        else
+                        {
+                            bool lowUsage = val == "1" || val.IndexOf("低占用", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                            val.Equals("true", StringComparison.OrdinalIgnoreCase) || val.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                                            val.IndexOf("省", StringComparison.OrdinalIgnoreCase) >= 0;
+                            c.CaptureFps = lowUsage ? LegacyLowUsageFps : 0;
+                        }
                         break;
                     case "CUDA内存优化":
                         c.CudaMemoryOptimized = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase) ||
@@ -162,6 +181,7 @@ namespace CrosshairYolo
             CooldownMs = Clamp(CooldownMs, 0, 5000);
             RearmMs = Clamp(RearmMs, 0, 5000);
             QueueCapacity = Clamp(QueueCapacity, 1, 8);
+            CaptureFps = Clamp(CaptureFps, 0, MaxCaptureFps);
             IdleUnloadSeconds = Clamp(IdleUnloadSeconds, 0, 86400);
         }
 
@@ -206,9 +226,9 @@ namespace CrosshairYolo
             sb.AppendLine("再次武装毫秒=" + RearmMs);
             sb.AppendLine("# 抓屏线程与推理线程之间的有界队列容量，满时丢弃最旧待处理帧");
             sb.AppendLine("队列容量=" + QueueCapacity);
-            sb.AppendLine("# 0=低延迟优先（不限推理帧率）；1=低占用优先（YOLO 最高30fps，降低显卡占用）");
-            sb.AppendLine("# 开关在程序「识别」页；这里修改后程序会自动重载");
-            sb.AppendLine("低占用模式=" + (LowUsageMode ? "1" : "0"));
+            sb.AppendLine("# 截图速率：YOLO 实际抓图/推理帧率上限；0=不限（沿用自适应抓屏），1~240=自定义上限（常用 30/60/120fps）");
+            sb.AppendLine("# 识别页「检测开关」里的滑条与快捷按钮会更新此值；也可以直接改这里");
+            sb.AppendLine("截图速率=" + CaptureFps.ToString(CultureInfo.InvariantCulture));
             sb.AppendLine("# 仅 NVIDIA CUDA 生效：1=限制 cuDNN 卷积工作区峰值为 32MB 并按需扩容显存；0=ORT 默认策略");
             sb.AppendLine("# 不改变模型、输入尺寸、置信度阈值和触发窗口，只影响显存分配策略");
             sb.AppendLine("CUDA内存优化=" + (CudaMemoryOptimized ? "1" : "0"));
