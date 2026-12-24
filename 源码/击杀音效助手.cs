@@ -2130,8 +2130,6 @@ sealed partial class KillSoundApp : Form
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern bool PlaySound(string pszSound, IntPtr hmod, uint fdwSound);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int retLen, IntPtr hwnd);
-    [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms);
-    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
     delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
@@ -2143,6 +2141,7 @@ sealed partial class KillSoundApp : Form
     readonly string[] startupArgs;
     bool cfgReloading;
     string[] cfgInputLines;
+    string captureBackendMode = "auto";
     DateTime cfgWriteTime = DateTime.MinValue;
     long cfgWriteLen = -1;
     string cfgPendingStamp = "";
@@ -2167,7 +2166,7 @@ sealed partial class KillSoundApp : Form
     int mpAudioFallbackAt;
     string engineModeText = "正在初始化常驻音频通道…";
     string engineSubmitText = "尚无播放提交";
-    string lastPlayText = "尚未播放";
+    volatile string lastPlayText = "尚未播放";
     string enginePreloadText = "等待预载";
 
     // ==================== 内置音效库（支持用户把自定义包按同格式放入） / 波形裁剪显示 ====================
@@ -2175,8 +2174,8 @@ sealed partial class KillSoundApp : Form
     string soundLibraryError = "";
     SoundPack selectedPack;
     int selectedKillIdx = 0, selectedHeadIdx = 0;
-    System.Windows.Forms.Timer libraryPoll;
-    string libraryFingerprint = null, libraryPendingFp = null;
+    SoundLibraryMonitor libraryMonitor;
+    string libraryFingerprint = null, libraryMonitorPendingFp = null;
     bool libraryRefreshing = false;
     struct SoundTrimInfo { public string Stamp; public bool Ok; public int LeadMs, TailMs, OrigMs, TrimmedMs; }
     readonly Dictionary<string, SoundTrimInfo> trimInfoCache = new Dictionary<string, SoundTrimInfo>(StringComparer.OrdinalIgnoreCase);
@@ -2194,6 +2193,9 @@ sealed partial class KillSoundApp : Form
     int markArmMin = 40, markCenterMax = 30, markConfirm = 1, markRearmMs = 120;
     const int MARKER_DUP_GUARD_MS = 280; // v1.8：特效枪红叉/白闪残留持续约 0.23s，保护窗 280ms；仍低于实测最短真连杀 333ms
     int markSampleMs = 6, markPairMs = 600, dualPairMs = 500, dualCooldownMs = 150;
+    readonly CaptureCadence cadence = new CaptureCadence();
+    bool adaptiveCapture = true;
+    int captureNormalMs = 16, captureIdleMs = 33, captureHoldMs = 700;
     bool mpForegroundOnly = true;
     bool shiftDetectEnabled = false;
     int victimX = 340, victimW = 300, victimMinPx = 60;
@@ -2230,13 +2232,13 @@ sealed partial class KillSoundApp : Form
     NotifyIcon tray;
     OverlayForm overlay;
     readonly object mpStateLock = new object(), pairStateLock = new object(), mpBindingLock = new object(), bufLock = new object();
-    readonly object logLock = new object(), logFlushLock = new object();
-    readonly StringBuilder logBuf = new StringBuilder();
+    AsyncLogWriter appLog;
     DateTime lastLogFlush = DateTime.Now;
+    bool debugLogEnabled = false;
     bool uiReady = false, uiSyncing = false;
     int lastUiPaint = 0, frameCount = 0;
     DateTime started = DateTime.Now;
-    string lastReason = "-";
+    volatile string lastReason = "-";
     string hotkeyFail = "";
     readonly CalibrationViewport mpViewport = new CalibrationViewport();
     volatile CalibrationProfile calibrationProfile = new CalibrationProfile();
@@ -2245,17 +2247,25 @@ sealed partial class KillSoundApp : Form
     int mpBindAt = 0, mpGeneration = 0;
     bool mpWasActive = false;
     volatile bool mpNeedsBaseline = true;
+    volatile bool captureGateActive = false;
+    ulong lastFrameHash = 0; int lastFrameHashW = 0, lastFrameHashH = 0;
+    Rectangle lastFrameHashRect = Rectangle.Empty; bool lastFrameHashValid = false;
     int mpCaptureWarnAt = 0;
 
     // ---- 准星 / 击杀栏运行时 ----
-    Bitmap markBuf; Graphics markG;
+    ScreenCaptureService capture;
+    GdiScreenCapture aimHudGdi;
+    Bitmap markBuf;
     // v1.5 双尺度红叉：高射速武器击杀红叉更大（约 180px@1080p），单独抓 240 基准像素大框归一化到 120×120
     const int LARGE_MARK_REF = 240;
-    Bitmap markLargeBuf; Graphics markLargeG;
-    Bitmap mergeBuf; Graphics mergeG;
-    Bitmap feedBuf; Graphics feedG;
-    Bitmap aimHudBuf; Graphics aimHudG;
+    Bitmap markLargeBuf;
+    Bitmap mergeBuf;
+    Bitmap feedBuf;
+    Bitmap aimHudBuf, aimHudRawBuf;
+    bool aimHudRawValid;
+    Rectangle aimHudRawRect = Rectangle.Empty;
     readonly int[] markArmPx = new int[4];
+    readonly int[] markerMeasuredScratch = new int[4], largeArmScratch = new int[4], largeAimScratch = new int[4];
     int markCenterPx = 0, lastKillAtMs = 0, lastMarkFireAt = 0, lastFeedFireAt = 0;
     bool markShown = false;
     readonly MpMarkerLatch mpMarkerLatch = new MpMarkerLatch();
@@ -2280,7 +2290,31 @@ sealed partial class KillSoundApp : Form
     int lastFeedVictimAt; // v1.7：最近一次击杀栏出现“红色被害者字”的时间——真实对局有红字行，靶场蓝墙不算
     Rectangle mergeRect = Rectangle.Empty;
     volatile int mergeSeq = 0;
-    int mergeSeqPublished = 0, lastFeedSeq = 0, lastMergeMs = 0, lastFeedMs = 0;
+    int mergeSeqPublished = 0, lastFeedSeq = 0, lastMergeMs = 0, lastFeedMs = 0, feedFrameCount = 0;
+    readonly object uiStateLock = new object();
+    DetectionUiState uiState;
+
+    DetectionUiState ReadUiState()
+    {
+        lock (uiStateLock) return uiState;
+    }
+
+    void PublishUiState()
+    {
+        DetectionUiState s = new DetectionUiState();
+        s.GoldSlotsPrev = goldSlotsPrev; s.MaxGoldSlots = maxGoldSlots; s.TriggerBySignal = triggerBySignal;
+        s.LastAvgMs = (int)Math.Round(lastAvgMs); s.LastCapMs = lastCapMs; s.LastFeedMs = lastFeedMs;
+        s.Occ0 = slotOccupied[0]; s.Occ1 = slotOccupied[1]; s.Occ2 = slotOccupied[2];
+        s.Gold0 = slotGold[0]; s.Gold1 = slotGold[1]; s.Gold2 = slotGold[2];
+        s.GoldPx0 = slotGoldPx[0]; s.GoldPx1 = slotGoldPx[1]; s.GoldPx2 = slotGoldPx[2];
+        s.BluePx0 = slotBluePx[0]; s.BluePx1 = slotBluePx[1]; s.BluePx2 = slotBluePx[2];
+        s.RedPx0 = slotRedPx[0]; s.RedPx1 = slotRedPx[1]; s.RedPx2 = slotRedPx[2];
+        s.Arm0 = markArmPx[0]; s.Arm1 = markArmPx[1]; s.Arm2 = markArmPx[2]; s.Arm3 = markArmPx[3];
+        s.MarkCenterPx = markCenterPx;
+        YoloMarkerPipeline p = yoloPipeline;
+        s.MarkShownFlag = yoloMarkerMode == 2 ? (p != null && p.LastDetected) : (yoloMarkerMode == 0 && markShown);
+        lock (uiStateLock) uiState = s;
+    }
     readonly System.Diagnostics.Stopwatch mergeSw = new System.Diagnostics.Stopwatch();
     int mpCandidateSeenAt = 0; long mpCandidateFirst = 0;
     int markStateLogAt = 0, markCyclePrev = 0, markCycleCount = 0;
@@ -2289,6 +2323,7 @@ sealed partial class KillSoundApp : Form
     int lastCapMs = 0;
     volatile int playedAtMs = 0;
     volatile int aimLiveHudAt = 0;
+    bool aimHudWasLive;
     int lastAimHudScan = 0;
     System.Threading.Thread markThread;
     volatile bool markThreadRun = false;
@@ -2304,7 +2339,9 @@ sealed partial class KillSoundApp : Form
     long yoloCaptureTicks = 0;
     int yoloLastWarnAt = 0;
     int yoloLastGameActiveAt = 0;
-    System.Windows.Forms.Timer yoloMemoryTimer;
+    System.Threading.Timer yoloMemoryTimer;
+    int yoloMaintenanceBusy = 0;
+    const int UiTickIntervalMs = 33;
 
     // 击杀栏状态机
     readonly bool[] slotGold = new bool[3], slotOccupied = new bool[3];
@@ -2313,7 +2350,8 @@ sealed partial class KillSoundApp : Form
     readonly int[] slotLeftGoldPx = new int[3], slotRightGoldPx = new int[3], slotLeftRedPx = new int[3];
     readonly int[] slotGoldMinX = new int[3], slotGoldMaxX = new int[3];
     int goldSlotsPrev = 0, patPrev = 0, lastTrigger = -99999;
-    int killCount = 0, headshotCount = 0, triggerBySignal = 0, maxGoldSlots = 0;
+    volatile int killCount = 0, headshotCount = 0;
+    int triggerBySignal = 0, maxGoldSlots = 0;
     double meanFeed = 0, lastAvgMs = 0, frameMsSum = 0;
     int frameMsCount = 0;
     int blackWarnAt = 0, lastCoolLog = 0, lastCoolLog2 = 0, lastCoolLog3 = 0, lastPatLog = 0;
@@ -2368,7 +2406,7 @@ sealed partial class KillSoundApp : Form
     bool libChipsDirty = true;
     // 页 1 识别
     MhCard cardSwitches, cardResp;
-    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowNudgeMark;
+    MhToggleRow rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowDebugLog, rowNudgeMark;
     MhSegmented segSample, segModel;
     MhButton btnResetState;
     Label lblPresetTitle;
@@ -2419,7 +2457,11 @@ sealed partial class KillSoundApp : Form
         helpPath = Path.Combine(Application.StartupPath, "文档", "使用说明.md");
         outDir = Path.Combine(Application.StartupPath, "运行记录");
         Directory.CreateDirectory(outDir);
+        appLog = new AsyncLogWriter(outDir, "运行日志.txt", 8L * 1024 * 1024, 2);
+        try { Application.ApplicationExit += delegate { ShutdownLog(); }; } catch { }
         LoadConfig();
+        capture = new ScreenCaptureService(captureBackendMode, Log);
+        aimHudGdi = new GdiScreenCapture();
         LoadCalibration();
         LoadSchemes();
         LoadSoundLibrary();
@@ -2433,7 +2475,8 @@ sealed partial class KillSoundApp : Form
         SyncUiFromConfig();
         uiReady = true;
         libraryFingerprint = ComputeLibraryFingerprint();
-        libraryPendingFp = libraryFingerprint;
+        libraryMonitor = new SoundLibraryMonitor(SoundLibraryRoot, libraryFingerprint, OnLibraryMonitorChanged);
+        libraryMonitor.Start();
         if (Array.IndexOf(startupArgs, "--advanced") >= 0) ShowTab(2);
         for (int ai = 0; ai < startupArgs.Length; ai++)
             if (startupArgs[ai].StartsWith("--tab=", StringComparison.Ordinal))
@@ -2441,10 +2484,6 @@ sealed partial class KillSoundApp : Form
         if (Array.IndexOf(startupArgs, "--library") >= 0) ShowTab(0);
         UpdateStatusUi(true);
         StartCfgWatch();
-        libraryPoll = new System.Windows.Forms.Timer();
-        libraryPoll.Interval = 1000;
-        libraryPoll.Tick += delegate { if (uiReady) PollLibraryChanges(); };
-        libraryPoll.Start();
         HandleCreated += delegate
         {
             try { int pref = 2; DwmSetWindowAttribute(Handle, 33, ref pref, 4); } catch { }
@@ -2457,14 +2496,16 @@ sealed partial class KillSoundApp : Form
         }
 
         timer = new System.Windows.Forms.Timer();
-        timer.Interval = Math.Max(3, markSampleMs);
+        timer.Interval = UiTickIntervalMs;
         timer.Tick += OnTick;
         timer.Start();
-        try { timeBeginPeriod(1); } catch { }
-        yoloMemoryTimer = new System.Windows.Forms.Timer();
-        yoloMemoryTimer.Interval = 400;
-        yoloMemoryTimer.Tick += delegate { YoloMemoryMaintenance(); };
-        yoloMemoryTimer.Start();
+        yoloMemoryTimer = new System.Threading.Timer(delegate
+        {
+            if (System.Threading.Interlocked.Exchange(ref yoloMaintenanceBusy, 1) != 0) return;
+            try { if (!IsDisposed) YoloMemoryMaintenance(); }
+            catch { }
+            finally { System.Threading.Interlocked.Exchange(ref yoloMaintenanceBusy, 0); }
+        }, null, 400, 400);
         ConfigureYoloRuntime();
         StartMarkerThread();
         StartNudgePoll();
@@ -2528,13 +2569,16 @@ sealed partial class KillSoundApp : Form
         markSampleMs = 6; markPairMs = 600; dualPairMs = 500; dualCooldownMs = 150;
         mpForegroundOnly = true; shiftDetectEnabled = false;
         victimX = 340; victimW = 300; victimMinPx = 60; victimChangeRatio = 0.20;
+        debugLogEnabled = false;
+        captureBackendMode = "auto";
+        adaptiveCapture = true; captureNormalMs = 16; captureIdleMs = 33; captureHoldMs = 700;
         nudgeMarkTarget = false;
     }
 
     void LoadConfig()
     {
         ResetConfigDefaults();
-        if (!File.Exists(cfgPath)) return;
+        if (!File.Exists(cfgPath)) { SyncCadenceConfig(); return; }
         bool newHeadFile = false, newHeadVol = false;
         string legacyHeadFile = null; int legacyHeadVol = -1;
         string[] inputLines = cfgInputLines ?? File.ReadAllLines(cfgPath, Encoding.UTF8);
@@ -2594,15 +2638,35 @@ sealed partial class KillSoundApp : Form
                 case "双通道冷却毫秒": if (int.TryParse(v, out iv)) dualCooldownMs = Math.Max(30, Math.Min(2000, iv)); break;
                 case "精准识别": precisionEnabled = !(v == "0" || v.Equals("false", StringComparison.OrdinalIgnoreCase)); break;
                 case "红度增强": redEnhanceEnabled = !(v == "0" || v.Equals("false", StringComparison.OrdinalIgnoreCase)); break;
+                case "调试日志": debugLogEnabled = v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase) || v.IndexOf("开", StringComparison.Ordinal) >= 0; break;
+                case "抓屏后端":
+                    v = v.ToLowerInvariant();
+                    if (v == "dxgi" || v == "gdi") captureBackendMode = v; else captureBackendMode = "auto";
+                    break;
+                case "自适应采样": adaptiveCapture = !(v == "0" || v.Equals("false", StringComparison.OrdinalIgnoreCase)); break;
+                case "正常采样毫秒": if (int.TryParse(v, out iv)) captureNormalMs = Math.Max(8, Math.Min(200, iv)); break;
+                case "无游戏采样毫秒": if (int.TryParse(v, out iv)) captureIdleMs = Math.Max(10, Math.Min(500, iv)); break;
+                case "候选保持毫秒": if (int.TryParse(v, out iv)) captureHoldMs = Math.Max(100, Math.Min(5000, iv)); break;
             }
         }
         if (!newHeadFile && legacyHeadFile != null) headshotSound = legacyHeadFile;
         if (!newHeadVol && legacyHeadVol >= 0) headshotVol = legacyHeadVol;
+        if (appLog != null) appLog.DebugEnabled = debugLogEnabled;
         yoloCfg = YoloConfig.Parse(inputLines);
         // YOLO only recognizes the center red-X marker; the legacy judgment-mode
         // selector is no longer exposed. Keep legacy config usable only when
         // the engine is actually switched to legacy.
         if (yoloCfg.IsYolo) killMethod = 0;
+        SyncCadenceConfig();
+    }
+
+    void SyncCadenceConfig()
+    {
+        cadence.Adaptive = adaptiveCapture;
+        cadence.FastMs = Math.Max(4, Math.Min(200, markSampleMs));
+        cadence.NormalMs = Math.Max(8, Math.Min(200, captureNormalMs));
+        cadence.IdleMs = Math.Max(10, Math.Min(500, captureIdleMs));
+        cadence.HoldMs = Math.Max(100, Math.Min(5000, captureHoldMs));
     }
 
     void WriteConfig()
@@ -2663,6 +2727,12 @@ sealed partial class KillSoundApp : Form
             sb.AppendLine("双通道冷却毫秒=" + dualCooldownMs);
             sb.AppendLine("精准识别=" + (precisionEnabled ? "1" : "0"));
                 sb.AppendLine("红度增强=" + (redEnhanceEnabled ? "1" : "0"));
+            sb.AppendLine("调试日志=" + (debugLogEnabled ? "1" : "0"));
+            sb.AppendLine("抓屏后端=" + captureBackendMode);
+            sb.AppendLine("自适应采样=" + (adaptiveCapture ? "1" : "0"));
+            sb.AppendLine("正常采样毫秒=" + captureNormalMs);
+            sb.AppendLine("无游戏采样毫秒=" + captureIdleMs);
+            sb.AppendLine("候选保持毫秒=" + captureHoldMs);
             if (yoloCfg == null) yoloCfg = new YoloConfig();
             yoloCfg.AppendConfig(sb);
             AtomicConfigWrite(sb.ToString());
@@ -3245,45 +3315,27 @@ sealed partial class KillSoundApp : Form
 
     string ComputeLibraryFingerprint()
     {
-        try
-        {
-            string root = SoundLibraryRoot;
-            if (!Directory.Exists(root)) return "missing";
-            StringBuilder sb = new StringBuilder();
-            string[] dirs = Directory.GetDirectories(root);
-            Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
-            foreach (string d in dirs)
-            {
-                sb.Append('[').Append(Path.GetFileName(d)).Append(']');
-                try
-                {
-                    string[] files = Directory.GetFiles(d, "*", SearchOption.AllDirectories);
-                    Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-                    foreach (string f in files)
-                    {
-                        try
-                        {
-                            FileInfo fi = new FileInfo(f);
-                            sb.Append(fi.Name).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-            }
-            return sb.ToString();
-        }
-        catch { return "error"; }
+        return SoundLibraryMonitor.ComputeFingerprint(SoundLibraryRoot);
     }
 
-    void PollLibraryChanges()
+    void OnLibraryMonitorChanged(string fp)
     {
-        if (libraryRefreshing) return;
-        string fp = ComputeLibraryFingerprint();
-        if (libraryFingerprint == null) { libraryFingerprint = fp; libraryPendingFp = fp; return; }
-        if (fp == libraryFingerprint) { libraryPendingFp = fp; return; }
-        if (fp != libraryPendingFp) { libraryPendingFp = fp; return; } // 连续两次一致再刷新，避免复制到一半的中间状态
-        libraryPendingFp = fp;
+        libraryMonitorPendingFp = fp;
+        try
+        {
+            if (IsHandleCreated && !IsDisposed)
+                BeginInvoke((MethodInvoker)ApplyLibraryMonitorChange);
+        }
+        catch { }
+    }
+
+    void ApplyLibraryMonitorChange()
+    {
+        if (libraryRefreshing || IsDisposed) return;
+        string fp = libraryMonitorPendingFp;
+        if (string.IsNullOrEmpty(fp)) return;
+        libraryMonitorPendingFp = null;
+        if (fp == libraryFingerprint) return;
         libraryFingerprint = fp;
         RefreshSoundLibraryFromDisk(false);
     }
@@ -3297,7 +3349,7 @@ sealed partial class KillSoundApp : Form
             int oldCount = soundPacks.Count;
             LoadSoundLibrary();
             libraryFingerprint = ComputeLibraryFingerprint();
-            libraryPendingFp = libraryFingerprint;
+            libraryMonitorPendingFp = null;
             RebuildPackTiles();
             DetectLibrarySelection();
             UpdateSoundUi();
@@ -3309,7 +3361,14 @@ sealed partial class KillSoundApp : Form
             else if (soundPacks.Count != oldCount) ShowToast("音效库已更新：共 " + soundPacks.Count + " 个游戏包", Mh.GLibrary);
         }
         catch (Exception ex) { Log("刷新音效库失败：" + ex.Message); }
-        finally { libraryRefreshing = false; }
+        finally
+        {
+            libraryRefreshing = false;
+            if (libraryMonitorPendingFp != null && IsHandleCreated && !IsDisposed)
+            {
+                try { BeginInvoke((MethodInvoker)ApplyLibraryMonitorChange); } catch { }
+            }
+        }
     }
 
     SoundTrimInfo GetTrimInfo(string path)
@@ -3595,24 +3654,37 @@ sealed partial class KillSoundApp : Form
     }
 
     // ==================== 日志 ====================
-    internal void Log(string msg) { lock (logLock) { logBuf.Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(' ').AppendLine(msg); } }
+    internal void Log(string msg)
+    {
+        AsyncLogWriter w = appLog;
+        if (w != null) w.Write(msg, false);
+    }
+
+    internal bool DebugLogEnabled
+    {
+        get { AsyncLogWriter w = appLog; return w != null && w.DebugEnabled; }
+    }
+
+    internal void LogDebug(string msg)
+    {
+        AsyncLogWriter w = appLog;
+        if (w != null) w.Write(msg, true);
+    }
 
     internal void FlushLog()
     {
-        lock (logFlushLock)
-        {
-            string pending;
-            lock (logLock) { pending = logBuf.ToString(); logBuf.Clear(); }
-            try
-            {
-                if (pending.Length > 0) File.AppendAllText(Path.Combine(outDir, "运行日志.txt"), pending, new UTF8Encoding(false));
-                lastLogFlush = DateTime.Now;
-            }
-            catch
-            {
-                lock (logLock) { logBuf.Insert(0, pending); }
-            }
-        }
+        AsyncLogWriter w = appLog;
+        if (w != null) w.RequestFlush();
+        lastLogFlush = DateTime.Now;
+    }
+
+    void ShutdownLog()
+    {
+        AsyncLogWriter w = appLog;
+        appLog = null;
+        if (w == null) return;
+        try { w.Shutdown(); } catch { }
+        try { w.Dispose(); } catch { }
     }
 
     void OnUi(Action action)
@@ -3949,15 +4021,17 @@ sealed partial class KillSoundApp : Form
         catch { }
         if (toast != null) { try { toast.HideNow(); toast.Dispose(); } catch { } toast = null; }
         if (mpKillPlayer != null) { try { mpKillPlayer.Dispose(); } catch { } mpKillPlayer = null; }
-        try { if (libraryPoll != null) { libraryPoll.Stop(); libraryPoll.Dispose(); libraryPoll = null; } } catch { }
-        try { if (yoloMemoryTimer != null) { yoloMemoryTimer.Stop(); yoloMemoryTimer.Dispose(); yoloMemoryTimer = null; } } catch { }
+        try { if (libraryMonitor != null) { libraryMonitor.Dispose(); libraryMonitor = null; } } catch { }
+        try { if (yoloMemoryTimer != null) { yoloMemoryTimer.Dispose(); yoloMemoryTimer = null; } } catch { }
         try { wavCache.Dispose(); } catch { }
         Log("退出程序  本次共判定击杀 " + killCount + " 次（其中爆头 " + headshotCount + " 次）");
         FlushLog();
         if (tray != null) tray.Visible = false;
         try { SetBoxes(false); } catch { }
         if (overlay != null) { try { overlay.Close(); } catch { } }
+        try { if (capture != null) capture.Dispose(); } catch { }
         try { PlaySound(null, IntPtr.Zero, 0); } catch { }
+        ShutdownLog();
         Application.Exit();
     }
 
@@ -4102,6 +4176,8 @@ sealed partial class KillSoundApp : Form
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
         }
         ResetConfigDefaults();
+        SyncCadenceConfig();
+        if (appLog != null) appLog.DebugEnabled = debugLogEnabled;
         if (File.Exists(calibrationPath))
         {
             try { File.Move(calibrationPath, calibrationPath + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")); }
@@ -4617,19 +4693,29 @@ partial class KillSoundApp
         rowSwitchOverlay = new MhToggleRow { Title = "小状态条", Desc = "", Glyph = Mh.G(Mh.GMonitor) };
         rowForeground = new MhToggleRow { Title = "仅游戏前台检测", Desc = "", Glyph = Mh.G(Mh.GGame) };
         rowLowUsage = new MhToggleRow { Title = "低占用优先", Desc = "开：YOLO 限 30fps；关：低延迟优先", Glyph = Mh.G(Mh.GPulse) };
+        rowDebugLog = new MhToggleRow { Title = "调试日志", Desc = "默认关；开启后记录逐帧诊断，写入运行日志.txt", Glyph = Mh.G(Mh.GPulse) };
         tip.SetToolTip(rowSwitchSound, "关闭后只识别不播放（静音）");
         tip.SetToolTip(rowSwitchBoxes, "显示 YOLO 检测区域（点击穿透）；legacy 回退时显示旧版检测框");
         tip.SetToolTip(rowSwitchOverlay, "左上角轻量玻璃状态条：击杀数 / 爆头数 / 耗时");
         tip.SetToolTip(rowForeground, "仅当 UnityWndClass 游戏窗口在前台时识别；切出游戏自动暂停");
         tip.SetToolTip(rowLowUsage, "开：YOLO 最多 30fps，降低显卡占用，触发确认略慢；关：不限推理帧率，低延迟优先。切换立即生效。");
+        tip.SetToolTip(rowDebugLog, "默认关闭。开启后才会写入 [跟踪]/[高射速大框] 等逐帧诊断，仍由后台异步写入并自动轮转。");
         cardSwitches.Controls.Add(rowSwitchSound); cardSwitches.Controls.Add(rowSwitchBoxes);
         cardSwitches.Controls.Add(rowSwitchOverlay); cardSwitches.Controls.Add(rowForeground);
-        cardSwitches.Controls.Add(rowLowUsage);
+        cardSwitches.Controls.Add(rowLowUsage); cardSwitches.Controls.Add(rowDebugLog);
         rowSwitchSound.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; soundEnabled = rowSwitchSound.Checked; Log(soundEnabled ? "已启用声音" : "已关闭声音"); WriteConfig(); ShowToast(soundEnabled ? "已启用声音" : "已静音（只识别不播放）", soundEnabled ? Mh.GVolume : Mh.GMute); };
         rowSwitchBoxes.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetBoxes(rowSwitchBoxes.Checked); ShowToast(rowSwitchBoxes.Checked ? "已显示检测框" : "已隐藏检测框", Mh.GTarget); };
         rowSwitchOverlay.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; SetOverlay(rowSwitchOverlay.Checked); };
         rowForeground.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; OnAdvancedChanged(); };
         rowLowUsage.CheckedChanged += delegate { if (!uiReady || uiSyncing) return; ApplyLowUsageModeFromUi(rowLowUsage.Checked); };
+        rowDebugLog.CheckedChanged += delegate
+        {
+            if (!uiReady || uiSyncing) return;
+            debugLogEnabled = rowDebugLog.Checked;
+            if (appLog != null) appLog.DebugEnabled = debugLogEnabled;
+            Log(debugLogEnabled ? "调试日志：已开启" : "调试日志：已关闭");
+            WriteConfig();
+        };
 
         cardResp = NewCard(page, "抓屏响应");
         lblPresetTitle = Lbl(cardResp, "抓屏间隔", Mh.Text, Mh.F105B);
@@ -4791,7 +4877,7 @@ partial class KillSoundApp
 
         cardAbout = NewCard(page, "关于");
         lblAboutName = Lbl(cardAbout, "CODM 击杀音效助手", Mh.Text, Mh.F15B);
-        lblAboutVer = Lbl(cardAbout, "v2.6.4 默认 YOLO11s · 轻量玻璃 HUD · M HUB 风格界面", Mh.Muted, Mh.F9);
+        lblAboutVer = Lbl(cardAbout, "v2.7.0-performance · 自适应抓屏 / DXGI / 后台日志 · 默认 YOLO11s", Mh.Muted, Mh.F9);
         lblAboutHint = Lbl(cardAbout, "只保留击杀音效与爆头音效：截屏识别 + 低延迟播放，不注入游戏、不读内存。\r\n关闭窗口会缩到托盘继续检测，双击托盘图标可重新打开。", Mh.Muted, Mh.F9, true);
     }
 
@@ -4898,12 +4984,12 @@ partial class KillSoundApp
     void LayoutRecognizePage(int pw)
     {
         int gap = 14, colW = (pw - gap) / 2, rightX = colW + gap, rightW = pw - colW - gap;
-        cardSwitches.SetBounds(0, 0, colW, 386);
+        cardSwitches.SetBounds(0, 0, colW, 446);
         cardResp.SetBounds(rightX, 0, rightW, 182);
         cardYoloInfo.SetBounds(rightX, 196, rightW, 196);
 
         int w = colW - 52, rw = rightW - 52;
-        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage };
+        MhToggleRow[] sw = { rowSwitchSound, rowSwitchBoxes, rowSwitchOverlay, rowForeground, rowLowUsage, rowDebugLog };
         for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(26, 64 + i * 60, w, 52);
 
         lblPresetTitle.SetBounds(26, 54, rw, 20);
@@ -5070,6 +5156,7 @@ partial class KillSoundApp
     {
         int[] presets = { 4, 6, 8, 10 };
         if (segSample != null) markSampleMs = presets[Math.Max(0, Math.Min(3, segSample.SelectedIndex))];
+        SyncCadenceConfig();
         if (rowForeground != null) mpForegroundOnly = rowForeground.Checked;
         if (stRoiW != null)
         {
@@ -5086,7 +5173,6 @@ partial class KillSoundApp
     {
         if (!uiReady || uiSyncing) return;
         ReadAdvancedFromControls();
-        try { if (timer != null && timer.Interval != Math.Max(3, markSampleMs)) timer.Interval = Math.Max(3, markSampleMs); } catch { }
         WriteConfig();
         UpdateModeUi();
         SyncCalPresetTiles();
@@ -5112,6 +5198,7 @@ partial class KillSoundApp
             if (rowSwitchOverlay != null) rowSwitchOverlay.SetChecked(overlay != null && !overlay.IsDisposed && overlay.Visible, false);
             if (rowForeground != null) rowForeground.SetChecked(mpForegroundOnly, false);
             if (rowLowUsage != null) rowLowUsage.SetChecked(yoloCfg != null && yoloCfg.LowUsageMode, false);
+            if (rowDebugLog != null) rowDebugLog.SetChecked(debugLogEnabled, false);
             if (segSample != null) segSample.SetSelected(NearestSamplePreset(markSampleMs), false);
             if (segModel != null) segModel.SetSelected(ModelSelectionIndex(yoloCfg != null ? yoloCfg.ModelArch : ""), false);
             if (stRoiW != null)
@@ -5401,61 +5488,28 @@ partial class KillSoundApp
         return new Rectangle(x, y, w, h);
     }
 
-    Bitmap GetBuf(ref Bitmap buf, ref Graphics g, int x, int y, int w, int h)
+    void EnsureWorkingBuffer(ref Bitmap buf, int w, int h)
     {
-        if (buf == null || buf.Width != w || buf.Height != h)
-        {
-            if (g != null) { try { g.Dispose(); } catch (Exception ex) { throw new InvalidOperationException("截图失败，本帧无效", ex); } g = null; }
-            if (buf != null) { try { buf.Dispose(); } catch (Exception ex) { throw new InvalidOperationException("截图失败，本帧无效", ex); } }
-            buf = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-            g = Graphics.FromImage(buf);
-        }
-        try { g.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy); }
+        if (buf != null && buf.Width == w && buf.Height == h) return;
+        if (buf != null) { try { buf.Dispose(); } catch (Exception ex) { throw new InvalidOperationException("截图失败，本帧无效", ex); } }
+        buf = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+    }
+
+    bool CaptureIntoBuffer(ref Bitmap buf, Rectangle region, out bool newFrame)
+    {
+        EnsureWorkingBuffer(ref buf, region.Width, region.Height);
+        bool ok;
+        try { ok = capture.TryCapture(region, buf, out newFrame); }
         catch (Exception ex) { throw new InvalidOperationException("截图失败，本帧无效", ex); }
-        return buf;
+        if (!ok) throw new InvalidOperationException("截图失败，本帧无效");
+        return newFrame;
     }
 
-    Bitmap CaptureReference(Rectangle r, int w, int h, ref Bitmap buffer, ref Graphics graphics)
+    void CopyNormalizedRaw(FrameSource source, Rectangle origin, Rectangle region, int w, int h, ref Bitmap buffer)
     {
-        Bitmap captured = GetBuf(ref buffer, ref graphics, r.X, r.Y, r.Width, r.Height);
-        if (captured.Width == w && captured.Height == h) return (Bitmap)captured.Clone();
-        Bitmap normalized = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-        using (Graphics g = Graphics.FromImage(normalized)) g.DrawImage(captured, new Rectangle(0, 0, w, h));
-        return normalized;
-    }
-
-    void SetNormalizedFrame(Bitmap b, ref Bitmap buffer, ref Graphics graphics)
-    {
-        if (graphics != null) graphics.Dispose();
-        if (buffer != null) buffer.Dispose();
-        buffer = (Bitmap)b.Clone();
-        graphics = Graphics.FromImage(buffer);
-    }
-
-    void CopyNormalized(Bitmap source, Rectangle origin, Rectangle region, int w, int h, ref Bitmap buffer, ref Graphics graphics)
-    {
-        if (buffer == null || buffer.Width != w || buffer.Height != h)
-        {
-            if (graphics != null) graphics.Dispose();
-            if (buffer != null) buffer.Dispose();
-            buffer = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-            graphics = Graphics.FromImage(buffer);
-        }
-        graphics.DrawImage(source, new Rectangle(0, 0, w, h),
-            new Rectangle(region.X - origin.X, region.Y - origin.Y, region.Width, region.Height), GraphicsUnit.Pixel);
-    }
-
-    void CalCopyRow(Bitmap source, Rectangle sourceOrigin, Rectangle actual, Graphics target, Rectangle destination)
-    {
-        Rectangle crop = new Rectangle(actual.X - sourceOrigin.X, actual.Y - sourceOrigin.Y, actual.Width, actual.Height);
-        if (!new Rectangle(Point.Empty, source.Size).Contains(crop)) throw new InvalidOperationException("校准区域超出抓屏范围");
-        if (actual.Size == destination.Size) target.DrawImage(source, destination, crop, GraphicsUnit.Pixel);
-        else
-        {
-            target.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            target.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            target.DrawImage(source, destination, crop, GraphicsUnit.Pixel);
-        }
+        EnsureWorkingBuffer(ref buffer, w, h);
+        Rectangle crop = new Rectangle(region.X - origin.X, region.Y - origin.Y, region.Width, region.Height);
+        FrameScaler.CopyScaled(source, crop, buffer, 0, 0, w, h);
     }
 
     Rectangle MarkLargeRect(Rectangle small)
@@ -5472,12 +5526,12 @@ partial class KillSoundApp
         return new Rectangle(x, y, side, side);
     }
 
-    void PublishYoloFrame(Bitmap capture, Rectangle captureOrigin, Rectangle roi)
+    void PublishYoloFrame(FrameSource source, Rectangle captureOrigin, Rectangle roi)
     {
         if (yoloMarkerMode != 2) return;
         YoloMarkerPipeline p = yoloPipeline;
-        if (p == null) return;
-        if (!p.PublishFrame(capture, captureOrigin, roi, yoloCaptureTicks, mpGeneration))
+        if (p == null || source == null) return;
+        if (!p.PublishFrame(source, captureOrigin, roi, yoloCaptureTicks, mpGeneration))
         {
             int now = Environment.TickCount;
             if (unchecked(now - yoloLastWarnAt) >= 5000)
@@ -5488,7 +5542,7 @@ partial class KillSoundApp
         }
     }
 
-    unsafe void CaptureShared()
+    unsafe bool CaptureShared()
     {
         mergeSw.Restart();
         bool wantMark = UseMarkerNow(), wantFeed = UseFeedNow();
@@ -5502,53 +5556,91 @@ partial class KillSoundApp
         int capW = CalFeedWidth();
         Rectangle fr = MpRect(feedX, rowY[0], capW, feedH);
         mpHudShared = false;
-        if (wantFeed && CalHasFeed()) { CalCaptureFeed(legacyMarker, yoloMarker, mr, lr, yr, capW, feedH); return; }
+        if (wantFeed && CalHasFeed()) return CalCaptureFeed(legacyMarker, yoloMarker, mr, lr, yr, capW, feedH);
         Rectangle union = wantFeed ? fr : Rectangle.Empty;
         if (legacyMarker) union = wantFeed ? Rectangle.Union(Rectangle.Union(mr, lr), fr) : Rectangle.Union(mr, lr);
         else if (yoloMarker) union = wantFeed ? Rectangle.Union(yr, fr) : yr;
         if (legacyMarker) union = IncludeMpHudCapture(union, !wantFeed);
-        if (union.Width <= 0 || union.Height <= 0) { lastMergeMs = 0; return; }
+        if (union.Width <= 0 || union.Height <= 0) { lastMergeMs = 0; return false; }
+        bool force = !cadence.Adaptive || cadence.IsFast();
         lock (bufLock)
         {
-            mergeBuf = GetBuf(ref mergeBuf, ref mergeG, union.X, union.Y, union.Width, union.Height); mergeRect = union;
-            if (legacyMarker)
+            bool newFrame;
+            newFrame = CaptureIntoBuffer(ref mergeBuf, union, out newFrame); mergeRect = union;
+            if (!newFrame && !force && lastFrameHashValid && lastFrameHashRect == union &&
+                lastFrameHashW == union.Width && lastFrameHashH == union.Height)
             {
-                CopyNormalized(mergeBuf, union, mr, markW, markH, ref markBuf, ref markG);
-                CopyNormalized(mergeBuf, union, lr, 120, 120, ref markLargeBuf, ref markLargeG);
+                lastMergeMs = (int)mergeSw.ElapsedMilliseconds;
+                return false;
             }
-            else if (yoloMarker) PublishYoloFrame(mergeBuf, union, yr);
-            if (wantFeed) CopyNormalized(mergeBuf, union, fr, capW, feedH, ref feedBuf, ref feedG);
+            bool process = false;
+            using (FrameSource source = new FrameSource(mergeBuf))
+            {
+                ulong hash = FrameScaler.Fingerprint(source);
+                bool geometryChanged = !lastFrameHashValid || lastFrameHashRect != union ||
+                    lastFrameHashW != union.Width || lastFrameHashH != union.Height;
+                process = force || geometryChanged || hash != lastFrameHash;
+                if (!process) return false;
+                lastFrameHash = hash; lastFrameHashW = union.Width; lastFrameHashH = union.Height;
+                lastFrameHashRect = union; lastFrameHashValid = true;
+                if (legacyMarker)
+                {
+                    CopyNormalizedRaw(source, union, mr, markW, markH, ref markBuf);
+                    CopyNormalizedRaw(source, union, lr, 120, 120, ref markLargeBuf);
+                }
+                if (wantFeed) CopyNormalizedRaw(source, union, fr, capW, feedH, ref feedBuf);
+                if (yoloMarker) PublishYoloFrame(source, union, yr);
+            }
             lastMergeMs = (int)mergeSw.ElapsedMilliseconds; mergeSeqPublished = ++mergeSeq;
+            return process;
         }
     }
 
-    void CalCaptureFeed(bool legacyMarker, bool yoloMarker, Rectangle mr, Rectangle lr, Rectangle yr, int capW, int feedH)
+    bool CalCaptureFeed(bool legacyMarker, bool yoloMarker, Rectangle mr, Rectangle lr, Rectangle yr, int capW, int feedH)
     {
         Rectangle union = CalFeedRect(0);
         for (int i = 1; i < slotCount; i++) union = Rectangle.Union(union, CalFeedRect(i));
         if (legacyMarker) { union = Rectangle.Union(union, mr); union = Rectangle.Union(union, lr); }
         else if (yoloMarker) union = Rectangle.Union(union, yr);
         if (!CalBounds().Contains(union)) throw new InvalidOperationException("校准范围超出游戏窗口");
+        bool force = !cadence.Adaptive || cadence.IsFast();
         lock (bufLock)
         {
-            mergeBuf = GetBuf(ref mergeBuf, ref mergeG, union.X, union.Y, union.Width, union.Height); mergeRect = union;
-            if (legacyMarker)
+            bool newFrame;
+            newFrame = CaptureIntoBuffer(ref mergeBuf, union, out newFrame); mergeRect = union;
+            if (!newFrame && !force && lastFrameHashValid && lastFrameHashRect == union &&
+                lastFrameHashW == union.Width && lastFrameHashH == union.Height)
             {
-                CopyNormalized(mergeBuf, union, mr, markW, markH, ref markBuf, ref markG);
-                CopyNormalized(mergeBuf, union, lr, 120, 120, ref markLargeBuf, ref markLargeG);
+                lastMergeMs = (int)mergeSw.ElapsedMilliseconds;
+                return false;
             }
-            else if (yoloMarker) PublishYoloFrame(mergeBuf, union, yr);
-            if (feedBuf == null || feedBuf.Width != capW || feedBuf.Height != feedH)
+            bool process = false;
+            using (FrameSource source = new FrameSource(mergeBuf))
             {
-                if (feedG != null) feedG.Dispose();
-                if (feedBuf != null) feedBuf.Dispose();
-                feedBuf = new Bitmap(capW, feedH, PixelFormat.Format24bppRgb);
-                feedG = Graphics.FromImage(feedBuf);
+                ulong hash = FrameScaler.Fingerprint(source);
+                bool geometryChanged = !lastFrameHashValid || lastFrameHashRect != union ||
+                    lastFrameHashW != union.Width || lastFrameHashH != union.Height;
+                process = force || geometryChanged || hash != lastFrameHash;
+                if (!process) return false;
+                lastFrameHash = hash; lastFrameHashW = union.Width; lastFrameHashH = union.Height;
+                lastFrameHashRect = union; lastFrameHashValid = true;
+                if (legacyMarker)
+                {
+                    CopyNormalizedRaw(source, union, mr, markW, markH, ref markBuf);
+                    CopyNormalizedRaw(source, union, lr, 120, 120, ref markLargeBuf);
+                }
+                EnsureWorkingBuffer(ref feedBuf, capW, feedH);
+                FrameScaler.Fill(feedBuf, 0, 0, 0);
+                for (int i = 0; i < slotCount; i++)
+                {
+                    Rectangle row = CalFeedRect(i);
+                    Rectangle crop = new Rectangle(row.X - union.X, row.Y - union.Y, row.Width, row.Height);
+                    FrameScaler.CopyScaled(source, crop, feedBuf, 0, rowY[i] - rowY[0], capW, rowH);
+                }
+                if (yoloMarker) PublishYoloFrame(source, union, yr);
             }
-            feedG.Clear(Color.Black);
-            for (int i = 0; i < slotCount; i++)
-                CalCopyRow(mergeBuf, union, CalFeedRect(i), feedG, new Rectangle(0, rowY[i] - rowY[0], capW, rowH));
             lastMergeMs = (int)mergeSw.ElapsedMilliseconds; mergeSeqPublished = ++mergeSeq;
+            return process;
         }
     }
 
@@ -5663,9 +5755,13 @@ partial class KillSoundApp
     void ResetDetectionState()
     {
         ResetMpRuntime();
-        slotGold[0] = slotGold[1] = slotGold[2] = false;
-        goldSlotsPrev = 0; patPrev = 0;
-        for (int i = 0; i < 3; i++) { slotEnterFrames[i] = 0; slotExitFrames[i] = 0; slotNonGoldFrames[i] = 0; }
+        lock (mpStateLock)
+        {
+            slotGold[0] = slotGold[1] = slotGold[2] = false;
+            goldSlotsPrev = 0; patPrev = 0;
+            for (int i = 0; i < 3; i++) { slotEnterFrames[i] = 0; slotExitFrames[i] = 0; slotNonGoldFrames[i] = 0; }
+        }
+        PublishUiState();
     }
 
     void ResetMpRuntime()
@@ -5679,7 +5775,7 @@ partial class KillSoundApp
         CancelDualFeedFallback();
         lock (mpStateLock)
         {
-            mpCandidateFirst = 0; mpCandidateSeenAt = 0; aimLiveHudAt = 0;
+            mpCandidateFirst = 0; mpCandidateSeenAt = 0; aimLiveHudAt = 0; aimHudWasLive = false;
             System.Threading.Interlocked.Increment(ref mpGeneration);
             mpMarkerLatch.Reset(Environment.TickCount, false);
             mpHudKillLatch.Reset();
@@ -5687,15 +5783,18 @@ partial class KillSoundApp
             markShown = false;
             lastKillAtMs = lastMarkFireAt = lastFeedFireAt = lastTrigger = 0;
             lastFeedSeq = mergeSeq; mpNeedsBaseline = true;
+            lastFrameHashValid = false;
+            cadence.ResetFast();
             lock (pairStateLock) { feedWait.Clear(); markWait.Clear(); }
         }
         lock (bufLock) { mpHudShared = false; mpHudFeedRect = Rectangle.Empty; mpHudScoreRect = Rectangle.Empty; }
         YoloMarkerPipeline yp = yoloPipeline;
         if (yp != null) { try { yp.NotifyGeneration(mpGeneration); } catch { } }
+        PublishUiState();
     }
 
     // ==================== YOLO 红叉识别 ====================
-    void YoloLog(string msg) { Log(msg); try { FlushLog(); } catch { } }
+    void YoloLog(string msg) { Log(msg); }
 
     string EffectiveYoloText()
     {
@@ -5832,18 +5931,27 @@ partial class KillSoundApp
             markShown = false;
             yoloLastGameActiveAt = 0;
         }
-        try { GC.Collect(2, GCCollectionMode.Forced, true, true); } catch { }
         try
         {
             using (System.Diagnostics.Process proc = System.Diagnostics.Process.GetCurrentProcess())
-            {
-                SetProcessWorkingSetSize(proc.Handle, new IntPtr(-1), new IntPtr(-1));
                 wsAfter = proc.WorkingSet64 / (1024 * 1024);
-            }
         }
         catch { }
-        YoloLog("YOLO 空闲卸载：" + idleSeconds + "s 没有前台游戏窗口，已释放模型/显卡后端并回收工作集 " + wsBefore + "→" + wsAfter + "MB（检测模型和阈值不变；游戏窗口激活后自动重新加载）");
-        try { UpdateTopStatus(); } catch { }
+        try
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { GC.Collect(2, GCCollectionMode.Optimized, false); } catch { }
+            });
+        }
+        catch { }
+        YoloLog("YOLO 空闲卸载：" + idleSeconds + "s 没有前台游戏窗口，已释放模型/显卡后端并请求后台非阻塞回收 " + wsBefore + "→" + wsAfter + "MB（检测模型和阈值不变；游戏窗口激活后自动重新加载）");
+        try
+        {
+            if (IsHandleCreated && !IsDisposed)
+                BeginInvoke((MethodInvoker)delegate { UpdateTopStatus(); });
+        }
+        catch { }
     }
 
     void OnYoloReady(int epoch, string backendSummary)
@@ -5880,6 +5988,7 @@ partial class KillSoundApp
     void OnYoloTrigger(YoloTriggerInfo info)
     {
         if (info == null || info.Epoch != yoloEpoch) return;
+        cadence.RequestFast();
         lock (mpStateLock)
         {
             if (info.Generation != mpGeneration || yoloMarkerMode != 2) return;
@@ -5931,27 +6040,34 @@ partial class KillSoundApp
             markThreadRun = true;
             markThread = new Thread(delegate()
             {
-                System.Diagnostics.Stopwatch loopSw = System.Diagnostics.Stopwatch.StartNew();
-                while (markThreadRun)
+                using (PrecisionWait waitTimer = new PrecisionWait())
                 {
-                    long gap = loopSw.ElapsedMilliseconds; loopSw.Restart();
-                    if (gap > 0 && gap < 1000) { mkGapSum += (int)gap; mkGapN++; if (gap > mkGapMax) mkGapMax = (int)gap; }
-                    markSw.Restart();
-                    bool active = enabled && (UseMarkerNow() || UseFeedNow());
-                    if (active)
+                    System.Diagnostics.Stopwatch loopSw = System.Diagnostics.Stopwatch.StartNew();
+                    while (markThreadRun)
                     {
-                        try { MarkerTickWorker(); } catch { }
+                        long gap = loopSw.ElapsedMilliseconds; loopSw.Restart();
+                        if (gap > 0 && gap < 1000) { mkGapSum += (int)gap; mkGapN++; if (gap > mkGapMax) mkGapMax = (int)gap; }
+                        markSw.Restart();
+                        bool active = enabled && (UseMarkerNow() || UseFeedNow());
+                        if (active)
+                        {
+                            try { MarkerTickWorker(); } catch { }
+                        }
+                        else captureGateActive = false;
+                        bool gameActive = active && captureGateActive;
+                        int spent = (int)markSw.ElapsedMilliseconds;
+                        int wait = cadence.NextWait(gameActive, spent);
+                        if (wait > 0) waitTimer.Wait(wait);
                     }
-                    int spent = (int)markSw.ElapsedMilliseconds;
-                    int wait = (active ? markSampleMs : 25) - spent;
-                    if (wait > 0) Thread.Sleep(wait);
                 }
             });
             markThread.IsBackground = true;
             markThread.Name = "抓屏检测";
-            try { markThread.Priority = ThreadPriority.Highest; } catch { }
+            try { markThread.Priority = ThreadPriority.AboveNormal; } catch { }
             markThread.Start();
-            Log("检测线程已启动：" + markSampleMs + "ms/次（一帧只抓一次屏，红叉与击杀栏共用）");
+            Log("检测线程已启动：自适应采样 快=" + markSampleMs + "ms 常规=" + captureNormalMs
+                + "ms 无游戏=" + captureIdleMs + "ms 候选保持=" + captureHoldMs
+                + "ms（优先 AboveNormal；DXGI/GDI 自动回退）");
         }
         catch (Exception ex) { Log("⚠ 检测线程启动失败: " + ex.Message); }
     }
@@ -5960,20 +6076,59 @@ partial class KillSoundApp
     {
         lock (mpStateLock)
         {
+            captureGateActive = false;
             if (!MultiplayerAllowed())
             {
                 if (mpWasActive) { ResetMpRuntime(); mpWasActive = false; }
                 return;
             }
+            captureGateActive = true;
             mpWasActive = true;
-            try { MarkerTickWorkerCore(); }
+            try
+            {
+                MarkerTickWorkerCore();
+                ProcessFeedFrame();
+                PublishUiState();
+            }
             catch (Exception ex)
             {
                 ResetMpRuntime();
+                PublishUiState();
                 if (unchecked(Environment.TickCount - mpCaptureWarnAt) > 5000)
                 { mpCaptureWarnAt = Environment.TickCount; Log("[多人] 本帧无效：" + ex.Message); }
             }
         }
+    }
+
+    void ProcessFeedFrame()
+    {
+        if (!UseFeedNow()) return;
+        feedFrameCount++;
+        if (mergeSeq == lastFeedSeq)
+        {
+            // Unchanged screen: keep the "non-gold for armMs" virtual frame
+            // counter advancing without paying for a full pixel scan.
+            for (int i = 0; i < slotCount; i++)
+                if (!slotGold[i] && slotNonGoldFrames[i] < 1000000) slotNonGoldFrames[i]++;
+            return;
+        }
+        lastFeedSeq = mergeSeq;
+        long scanStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        CountSlots(feedBuf, out meanFeed);
+        lastFeedMs = (int)KillMs(scanStart, System.Diagnostics.Stopwatch.GetTimestamp());
+        lastCapMs = lastMergeMs;
+        if (meanFeed < 2 && unchecked(Environment.TickCount - blackWarnAt) > 30000)
+        {
+            blackWarnAt = Environment.TickCount;
+            Log("⚠ 抓到的画面是全黑的（击杀栏区域平均亮度 " + meanFeed.ToString("0.0") + "）——"
+                + "当前抓屏后端=" + (capture != null ? capture.Backend : "?")
+                + "；可能处于受保护内容、独占全屏限制或抓屏后端不可用。"
+                + "可尝试把游戏显示模式改成【窗口全屏 / 无边窗口】、关闭【全屏优化】，或改用 GDI 抓屏后端。");
+        }
+        FeedTick(UseMarkerNow());
+        frameMsSum += KillMs(scanStart, System.Diagnostics.Stopwatch.GetTimestamp());
+        frameMsCount++;
+        if (frameMsCount >= 25) { lastAvgMs = frameMsSum / frameMsCount; frameMsSum = 0; frameMsCount = 0; }
     }
 
     bool MarkerScan(bool checkContinuation, out bool stillVisible, out bool supplemental, out string detector)
@@ -5986,7 +6141,7 @@ partial class KillSoundApp
             markArmPx, out markCenterPx, checkContinuation, out stillVisible, out detector);
         if (!result && AimSupplementAllowed(Environment.TickCount))
         {
-            int[] measured = new int[4]; int filteredCenter;
+            int[] measured = markerMeasuredScratch; int filteredCenter;
             if (AimMarkerVision.Marker(scanBuf, markArmMin, markCenterMax, measured, out filteredCenter))
             {
                 Array.Copy(measured, markArmPx, 4); markCenterPx = filteredCenter;
@@ -6010,8 +6165,37 @@ partial class KillSoundApp
         try
         {
             Rectangle r = CalResolve("death", MpRect(56, 40, 360, 110));
-            using (Bitmap image = CaptureReference(r, 360, 110, ref aimHudBuf, ref aimHudG))
-                if (AimHudVision.Live(image)) aimLiveHudAt = Environment.TickCount;
+            if (aimHudRawRect != r) { aimHudRawRect = r; aimHudRawValid = false; }
+            bool newFrame;
+            try { newFrame = CaptureIntoBuffer(ref aimHudRawBuf, r, out newFrame); }
+            catch
+            {
+                bool ok;
+                EnsureWorkingBuffer(ref aimHudRawBuf, r.Width, r.Height);
+                try { ok = aimHudGdi.TryCapture(r, aimHudRawBuf, out newFrame); }
+                catch { ok = false; }
+                if (!ok) return;
+                newFrame = true;
+            }
+            if (!newFrame && !aimHudRawValid)
+            {
+                try { aimHudGdi.TryCapture(r, aimHudRawBuf, out newFrame); newFrame = true; }
+                catch { return; }
+            }
+            if (!newFrame && !aimHudRawValid) return;
+            using (FrameSource source = new FrameSource(aimHudRawBuf))
+            {
+                EnsureWorkingBuffer(ref aimHudBuf, 360, 110);
+                FrameScaler.CopyScaled(source, new Rectangle(0, 0, r.Width, r.Height), aimHudBuf, 0, 0, 360, 110);
+            }
+            aimHudRawValid = true;
+            bool live = AimHudVision.Live(aimHudBuf);
+            if (live)
+            {
+                if (!aimHudWasLive) cadence.RequestFast();
+                aimLiveHudAt = now;
+            }
+            aimHudWasLive = live;
         }
         catch { }
     }
@@ -6019,10 +6203,21 @@ partial class KillSoundApp
     void MarkerTickWorkerCore()
     {
         if (!MultiplayerAllowed()) return;
+        if (UseMarkerNow() && yoloMarkerMode == 0) AimHudTick();
         int context = mpGeneration;
         long captureStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         yoloCaptureTicks = captureStarted;
-        CaptureShared();
+        if (yoloMarkerMode == 2)
+        {
+            YoloMarkerPipeline yp = yoloPipeline;
+            long lastDet = yp != null ? yp.LastDetectionTicks : 0;
+            if (lastDet != 0)
+            {
+                double ageMs = (captureStarted - lastDet) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (ageMs >= 0 && ageMs <= captureHoldMs) cadence.RequestFast();
+            }
+        }
+        if (!CaptureShared()) return;
         long captured = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!MultiplayerAllowed() || context != mpGeneration) return;
         int markerMode = yoloMarkerMode;
@@ -6053,11 +6248,11 @@ partial class KillSoundApp
         bool largeMarker = false;
         if (useMarker && !headshot)
         {
-            int[] la = new int[4]; int lc; bool lStill = false, lSupp = false; string lDet = null;
+            int[] la = largeArmScratch; int lc; bool lStill = false, lSupp = false; string lDet = null;
             bool lRes = MultiplayerVision.MarkerWithEvidence(scanLarge, markArmMin, markCenterMax, la, out lc, checkContinuation, out lStill, out lDet);
             if (!lRes && AimSupplementAllowed(Environment.TickCount))
             {
-                int[] lm = new int[4]; int lfc;
+                int[] lm = largeAimScratch; int lfc;
                 if (AimMarkerVision.Marker(scanLarge, markArmMin, markCenterMax, lm, out lfc))
                 {
                     Array.Copy(lm, la, 4); lc = lfc; lRes = true; lSupp = true; lDet = "大框瞄准补充";
@@ -6082,7 +6277,7 @@ partial class KillSoundApp
         }
         long scanned = System.Diagnostics.Stopwatch.GetTimestamp();
         bool redCandidate = (headshot || Math.Min(Math.Min(markArmPx[0], markArmPx[1]), Math.Min(markArmPx[2], markArmPx[3])) >= markArmMin && markCenterPx <= markCenterMax);
-        if (redCandidate) { if (mpCandidateFirst == 0) mpCandidateFirst = scanned; mpCandidateSeenAt = nowMs; }
+        if (redCandidate) { if (mpCandidateFirst == 0) mpCandidateFirst = scanned; mpCandidateSeenAt = nowMs; cadence.RequestFast(); }
         else if (unchecked(nowMs - mpCandidateSeenAt) > 120) mpCandidateFirst = 0;
         if (mpNeedsBaseline)
         {
@@ -6096,6 +6291,7 @@ partial class KillSoundApp
         markShown = now;
         markCycleCount++;
         bool accepted = mpMarkerLatch.Observe(latchHit, stillVisible, nowMs, markConfirm, markRearmMs, supplemental);
+        if (accepted || stillVisible) cadence.RequestFast();
         // 击杀后才出现的长臂红叉只用来判定音效类型，本身不会触发一次新击杀
         bool wideHeadshot = longHeadshot || accepted && !headshot && HeadshotMarkerVision.WideMarkerAfterKill(markBuf, recentMintSight);
         headshot |= wideHeadshot;
@@ -6114,7 +6310,7 @@ partial class KillSoundApp
                 HeadshotMarkerVision.WideMarkerAfterKill(markBuf, true);
             int choice = mpHudKillLatch.Observe(sample, nowMs, accepted, accepted && headshot,
                 MpHudKillVision.SupportingCross(markBuf), scoreWide);
-            if (mpHudKillLatch.CandidateEvidence != null) Log("[击杀兜底候选] " + mpHudKillLatch.CandidateEvidence);
+            if (DebugLogEnabled && mpHudKillLatch.CandidateEvidence != null) LogDebug("[击杀兜底候选] " + mpHudKillLatch.CandidateEvidence);
             freshSkull = mpHudKillLatch.FreshSkull;
             accepted = choice != 0;
             headshot = choice == 2;
@@ -6147,7 +6343,7 @@ partial class KillSoundApp
             int largeScore = PrecisionMarker.Score(scanLarge);
             double largeCont = PrecisionMarker.LastContinuity;
             int largeStrict = PrecisionMarker.ScoreStrict(scanLarge);
-            if (unchecked(nowMs - mpPrecisionLogAt) >= 300) { mpPrecisionLogAt = nowMs; Log("[高射速大框] score=" + largeScore + " strict=" + largeStrict + " cont=" + largeCont.ToString("F2")); }
+            if (DebugLogEnabled && unchecked(nowMs - mpPrecisionLogAt) >= 300) { mpPrecisionLogAt = nowMs; LogDebug("[高射速大框] score=" + largeScore + " strict=" + largeStrict + " cont=" + largeCont.ToString("F2")); }
             bool hrGold = lastGoldFireAt != 0 && unchecked(nowMs - lastGoldFireAt) >= 0 && unchecked(nowMs - lastGoldFireAt) <= 450;
             bool largeHit = largeScore >= PrecisionMarker.MediumScore || largeStrict >= PrecisionMarker.MediumScore;
             bool freshLargeEpisode = lastLargeHitAt == 0 || unchecked(nowMs - lastLargeHitAt) >= 150;
@@ -6174,10 +6370,10 @@ partial class KillSoundApp
         {
             // 同一次击杀残留的第二次红叉接受（红叉持续/闪回）在残留保护窗内不重复响；
             // 保护窗仅 220ms，不阻挡 333~500ms 内真实快速连杀。
-            if (unchecked(nowMs - lastCooldownLogAt) >= 250)
+            if (DebugLogEnabled && unchecked(nowMs - lastCooldownLogAt) >= 250)
             {
                 lastCooldownLogAt = nowMs;
-                Log("[冷却] 红叉接受距上次触发 " + unchecked(nowMs - lastMarkFireAt) + "ms < 残留保护 " + MARKER_DUP_GUARD_MS + "ms → 忽略（同一次击杀残留，不重复响）");
+                LogDebug("[冷却] 红叉接受距上次触发 " + unchecked(nowMs - lastMarkFireAt) + "ms < 残留保护 " + MARKER_DUP_GUARD_MS + "ms → 忽略（同一次击杀残留，不重复响）");
             }
             accepted = false; suppressed = true; headshot = false;
         }
@@ -6224,6 +6420,7 @@ partial class KillSoundApp
     /// </summary>
     bool CommitMarkerKill(int nowMs, bool headshot, string why, string timingDetail, int context)
     {
+        cadence.RequestFast();
         bool sameAsFeed = PairSuppressed("mark", nowMs);
         bool played = false;
         string playedFile = killSound;
@@ -6383,7 +6580,7 @@ partial class KillSoundApp
     void FeedTick(bool useMark)
     {
         int now = Environment.TickCount;
-        bool warm = frameCount >= 3;
+        bool warm = feedFrameCount >= 3;
         int[] ord = { 0, 1, 2 };
         for (int a = 0; a < slotCount; a++)
             for (int b = a + 1; b < slotCount; b++)
@@ -6503,10 +6700,10 @@ partial class KillSoundApp
         bool signalRaw = warm && riseArmed && topGold && topRealGold && topWide && shiftOk && (countUp || rule2);
         if (signalRaw) lastGoldRowSignalAt = now;
         bool signal = signalRaw && occNow > 0 && !feedAppearBlock && topRowChanged && !topRecycled;
-        if (signalRaw && !signal && unchecked(now - lastFeedGuardLogAt) >= 700)
+        if (DebugLogEnabled && signalRaw && !signal && unchecked(now - lastFeedGuardLogAt) >= 700)
         {
             lastFeedGuardLogAt = now;
-            Log("[精准栏] 金色 ID 行出现但" + (feedAppearBlock ? "HUD 刚恢复（≤900ms 基线吸收）" : topRecycled ? "该行字形近 8s 内已出现过（旧播报移动/延迟显示）" : "顶行内容未变化（旧播报淡入/亮起）") + " → 忽略，不触发音效");
+            LogDebug("[精准栏] 金色 ID 行出现但" + (feedAppearBlock ? "HUD 刚恢复（≤900ms 基线吸收）" : topRecycled ? "该行字形近 8s 内已出现过（旧播报移动/延迟显示）" : "顶行内容未变化（旧播报淡入/亮起）") + " → 忽略，不触发音效");
         }
 
         // 满列换行检测（击杀栏三行全是我时，用右侧被杀者红字变化认新击杀）
@@ -6532,6 +6729,10 @@ partial class KillSoundApp
         }
 
         bool fire = signal || shiftFire;
+        bool confirming = false;
+        for (int i = 0; i < slotCount; i++)
+            if (slotEnterFrames[i] > 0 || slotExitFrames[i] > 0) { confirming = true; break; }
+        if (warm && (confirming || riseArmed || signalRaw || signal || fire || patternChanged)) cadence.RequestFast();
         if (fire)
         {
             lastGoldFireAt = now;
@@ -6547,10 +6748,10 @@ partial class KillSoundApp
             {
                 // 规则：两者都用时必须是「红叉 + 可选金色 ID」；只有金色 ID 行出现、没有红叉 → 不响。
                 // 防止旧金色 ID 延迟出现 / HUD 淡入 / 列表滚动 / 亮起产生误报或同一次击杀双响。
-                if (unchecked(now - lastDualFeedIgnoreLog) >= 700)
+                if (DebugLogEnabled && unchecked(now - lastDualFeedIgnoreLog) >= 700)
                 {
                     lastDualFeedIgnoreLog = now;
-                    Log("[规则] 金色 ID 行出现但红叉未确认 → 不触发（两者都用：必须出现红叉才响） [" + why + "]" + slotInfo);
+                    LogDebug("[规则] 金色 ID 行出现但红叉未确认 → 不触发（两者都用：必须出现红叉才响） [" + why + "]" + slotInfo);
                 }
             }
             else
@@ -6572,33 +6773,33 @@ partial class KillSoundApp
         }
         else if (signal)
         {
-            if (now - lastCoolLog >= 1000)
+            if (DebugLogEnabled && now - lastCoolLog >= 1000)
             {
                 lastCoolLog = now;
-                Log("冷却中忽略信号（" + (countUp ? ("金槽+" + (goldSlotsNow - goldSlotsPrev)) : "顶部插入") + "）");
+                LogDebug("冷却中忽略信号（" + (countUp ? ("金槽+" + (goldSlotsNow - goldSlotsPrev)) : "顶部插入") + "）");
             }
         }
         else if (warm && riseArmed && topGold && (countUp || rule2) && (!topRealGold || !topWide || !shiftOk))
         {
-            if (now - lastCoolLog3 >= 1000)
+            if (DebugLogEnabled && now - lastCoolLog3 >= 1000)
             {
                 lastCoolLog3 = now;
-                Log("忽略（不是我击杀）：新变金的是" + (riseSlotRaw == ord[0] ? "顶部那一行" : "下面第" + (riseSlotRaw + 1) + "行")
+                LogDebug("忽略（不是我击杀）：新变金的是" + (riseSlotRaw == ord[0] ? "顶部那一行" : "下面第" + (riseSlotRaw + 1) + "行")
                     + "，而顶部金色=" + slotGoldPx[ord[0]] + "px（跨度=" + topSpan + "px）→ 判定为列表滚动/残影，不响");
             }
         }
         else if (warm && riseArmed && !topGold)
         {
-            if (now - lastCoolLog2 >= 1000)
+            if (DebugLogEnabled && now - lastCoolLog2 >= 1000)
             {
                 lastCoolLog2 = now;
-                Log("忽略：顶部（最新行）不是金色，判定为『我旧的那条被顶下去』");
+                LogDebug("忽略：顶部（最新行）不是金色，判定为『我旧的那条被顶下去』");
             }
         }
-        if (warm && patternChanged && (now - lastPatLog >= 100))
+        if (DebugLogEnabled && warm && patternChanged && (now - lastPatLog >= 100))
         {
             lastPatLog = now;
-            Log("[跟踪] 图案 " + ToPat(patPrev) + "→" + ToPat(patNow) + " 金=" + slotGoldPx[0] + "/" + slotGoldPx[1] + "/" + slotGoldPx[2]
+            LogDebug("[跟踪] 图案 " + ToPat(patPrev) + "→" + ToPat(patNow) + " 金=" + slotGoldPx[0] + "/" + slotGoldPx[1] + "/" + slotGoldPx[2]
                 + " 行首金=" + slotLeftGoldPx[0] + "/" + slotLeftGoldPx[1] + "/" + slotLeftGoldPx[2]
                 + " 进入帧=" + slotEnterFrames[0] + "/" + slotEnterFrames[1] + "/" + slotEnterFrames[2]
                 + " 非金帧=" + slotNonGoldFrames[0] + "/" + slotNonGoldFrames[1] + "/" + slotNonGoldFrames[2]
@@ -6612,10 +6813,10 @@ partial class KillSoundApp
     {
         if (lastTrigger != 0 && unchecked(now - lastTrigger) >= 0 && unchecked(now - lastTrigger) < triggerCd)
         {
-            if (unchecked(now - lastCooldownLogAt) >= 400)
+            if (DebugLogEnabled && unchecked(now - lastCooldownLogAt) >= 400)
             {
                 lastCooldownLogAt = now;
-                Log("[冷却] 击杀栏触发距上次 " + unchecked(now - lastTrigger) + "ms < 触发冷却 " + triggerCd + "ms → 忽略");
+                LogDebug("[冷却] 击杀栏触发距上次 " + unchecked(now - lastTrigger) + "ms < 触发冷却 " + triggerCd + "ms → 忽略");
             }
             return;
         }
@@ -6724,6 +6925,7 @@ partial class KillSoundApp
             }
             return;
         }
+        if (libraryMonitorPendingFp != null) ApplyLibraryMonitorChange();
         if (wpfSfxCheckAt != 0 && Environment.TickCount >= wpfSfxCheckAt)
         {
             wpfSfxCheckAt = 0;
@@ -6750,36 +6952,8 @@ partial class KillSoundApp
         }
         if (!enabled) { UpdateStatusUi(false); StatusTick(); return; }
         if (!MultiplayerAllowed()) { UpdateStatusUi(false); return; }
-        AimHudTick();
         frameCount++;
         if (frameCount % 50 == 0) CleanupMci();
-        DateTime t0 = DateTime.Now;
-        try
-        {
-            bool useFeed = UseFeedNow();
-            bool useMark = UseMarkerNow();
-            if (useFeed && mergeSeq != lastFeedSeq)
-            {
-                lastFeedSeq = mergeSeq;
-                long scanStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                lock (bufLock) { CountSlots(feedBuf, out meanFeed); }
-                lastFeedMs = (int)KillMs(scanStart, System.Diagnostics.Stopwatch.GetTimestamp());
-                lastCapMs = lastMergeMs;
-                if (meanFeed < 2 && Environment.TickCount - blackWarnAt > 30000)
-                {
-                    blackWarnAt = Environment.TickCount;
-                    Log("⚠ 抓到的画面是全黑的（击杀栏区域平均亮度 " + meanFeed.ToString("0.0") + "）——"
-                        + "这是【独占全屏】游戏的常见现象：DirectX 独占输出时别的程序抓不到画面。"
-                        + "解决办法（任选）：① 游戏设置里把显示模式改成【窗口全屏 / 无边窗口 / Borderless】；"
-                        + "② 或者关掉游戏的【全屏优化】（右键游戏exe→属性→兼容性→勾选【禁用全屏优化】）。");
-                }
-                FeedTick(useMark);
-            }
-            frameMsSum += (DateTime.Now - t0).TotalMilliseconds;
-            frameMsCount++;
-            if (frameMsCount >= 25) { lastAvgMs = frameMsSum / frameMsCount; frameMsSum = 0; frameMsCount = 0; }
-        }
-        catch (Exception ex) { Log("异常: " + ex.Message); }
         UpdateStatusUi(false);
         StatusTick();
     }
@@ -6787,17 +6961,18 @@ partial class KillSoundApp
     void StatusTick()
     {
         if ((DateTime.Now - lastLogFlush).TotalSeconds < 5) return;
+        DetectionUiState ui = ReadUiState();
         if (UseMarkerNow() && UseFeedNow()) Log("双通道统计：" + PairStateText());
         if (UseFeedNow())
-            Log("状态 槽位=" + slotDesc + " 金槽数=" + goldSlotsPrev + "(峰值" + maxGoldSlots + ") A=" + triggerBySignal
-                + " 击杀=" + killCount + " 爆头=" + headshotCount + " 耗时=" + lastAvgMs.ToString("0.0") + "ms（抓屏 " + lastCapMs + " + 扫描 " + lastFeedMs + "）");
+            Log("状态 槽位=" + slotDesc + " 金槽数=" + ui.GoldSlotsPrev + "(峰值" + ui.MaxGoldSlots + ") A=" + ui.TriggerBySignal
+                + " 击杀=" + killCount + " 爆头=" + headshotCount + " 耗时=" + ui.LastAvgMs + "ms（抓屏 " + ui.LastCapMs + " + 扫描 " + ui.LastFeedMs + "）");
         else if (yoloMarkerMode == 0)
         {
             Rectangle mr = MarkRect();
-            Log("[标记] 四臂=" + markArmPx[0] + "/" + markArmPx[1] + "/" + markArmPx[2] + "/" + markArmPx[3]
-                + " 中心=" + markCenterPx + "  屏幕上" + (MarkerShownNow() ? "有击杀标记 ★" : "没有标记")
+            Log("[标记] 四臂=" + ui.Arm0 + "/" + ui.Arm1 + "/" + ui.Arm2 + "/" + ui.Arm3
+                + " 中心=" + ui.MarkCenterPx + "  屏幕上" + (ui.MarkShownFlag ? "有击杀标记 ★" : "没有标记")
                 + "  框=(" + mr.X + "," + mr.Y + ") " + mr.Width + "×" + mr.Height
-                + "  击杀=" + killCount + " 爆头=" + headshotCount + " 耗时=" + lastAvgMs.ToString("0.0") + "ms");
+                + "  击杀=" + killCount + " 爆头=" + headshotCount + " 耗时=" + ui.LastAvgMs + "ms");
         }
         FlushLog();
     }
@@ -6810,12 +6985,13 @@ partial class KillSoundApp
         try
         {
             if (lblTopStatus == null) return;
+            DetectionUiState ui = ReadUiState();
             string[] names = new string[3];
             for (int i = 0; i < 3; i++)
             {
-                if (i >= slotCount || !slotOccupied[i]) names[i] = "空";
-                else if (slotGoldPx[i] >= slotBluePx[i] && slotGoldPx[i] >= slotRedPx[i]) names[i] = "金(我)";
-                else if (slotBluePx[i] >= slotRedPx[i]) names[i] = "蓝(队友)";
+                if (i >= slotCount || !ui.Occupied(i)) names[i] = "空";
+                else if (ui.GoldPx(i) >= ui.BluePx(i) && ui.GoldPx(i) >= ui.RedPx(i)) names[i] = "金(我)";
+                else if (ui.BluePx(i) >= ui.RedPx(i)) names[i] = "蓝(队友)";
                 else names[i] = "红(敌人)";
             }
             slotDesc = "槽1(最新)=" + names[0] + " 槽2=" + names[1] + " 槽3=" + names[2];
@@ -6831,7 +7007,7 @@ partial class KillSoundApp
 
             if (overlay != null && overlay.Visible)
             {
-                overlay.SetStatus(enabled, killCount, headshotCount, lastAvgMs);
+                overlay.SetStatus(enabled, killCount, headshotCount, ui.LastAvgMs);
             }
             if (calBoxesShown) UpdateBoxes();
         }
@@ -6848,19 +7024,20 @@ partial class KillSoundApp
         HashSet<string> used = new HashSet<string>();
         Rectangle bounds = CalBounds();
         bool yoloMode = yoloCfg != null && yoloCfg.IsYolo && yoloMarkerMode != 0;
+        DetectionUiState ui = ReadUiState();
         if (yoloMode)
         {
             Rectangle roi = YoloRoiRect();
-            if (bounds.Contains(roi)) AddBox("yolo_roi", "YOLO 检测区域", roi, Color.FromArgb(0, 220, 255), MarkerShownNow(), used);
+            if (bounds.Contains(roi)) AddBox("yolo_roi", "YOLO 检测区域", roi, Color.FromArgb(0, 220, 255), ui.MarkShownFlag, used);
             foreach (KeyValuePair<string, RegionBoxForm> p in calBoxes) if (!used.Contains(p.Key)) p.Value.Hide();
             return;
         }
         Rectangle mr = MarkRect();
-        if (bounds.Contains(mr)) AddBox("mark", "准星标记框", mr, Color.FromArgb(0, 220, 255), MarkerShownNow(), used);
+        if (bounds.Contains(mr)) AddBox("mark", "准星标记框", mr, Color.FromArgb(0, 220, 255), ui.MarkShownFlag, used);
         for (int i = 0; i < slotCount; i++)
         {
             Rectangle fr = CalFeedRect(i);
-            if (bounds.Contains(fr)) AddBox("feed" + i, "击杀栏 第" + (i + 1) + "行", fr, Color.FromArgb(255, 230, 0), slotGold[i], used);
+            if (bounds.Contains(fr)) AddBox("feed" + i, "击杀栏 第" + (i + 1) + "行", fr, Color.FromArgb(255, 230, 0), ui.Gold(i), used);
         }
         foreach (KeyValuePair<string, RegionBoxForm> p in calBoxes) if (!used.Contains(p.Key)) p.Value.Hide();
     }
@@ -7120,6 +7297,8 @@ partial class KillSoundApp
             CancelEventAudio();
             LoadConfig();
             cfgInputLines = null;
+            if (capture != null && !string.Equals(capture.RequestedMode, captureBackendMode, StringComparison.OrdinalIgnoreCase))
+                Log("抓屏后端配置已改为 " + captureBackendMode + "（当前运行仍为 " + capture.RequestedMode + "），重启程序后生效");
             ResetDetectionState();
             ConfigureYoloRuntime();
             MaybeWarmSounds();
@@ -9837,7 +10016,9 @@ static class MultiplayerVision
     public static unsafe bool MarkerLegacy(Bitmap image,int minimum,int maxCenter,int[] arms,out int center)
     {
         center=0;Array.Clear(arms,0,4);if(image==null || image.Width<40 || image.Height<40)return false;
-        int[] diagonal=new int[4];double[] sx=new double[4],sy=new double[4],sxx=new double[4],syy=new double[4],sxy=new double[4];
+        int* diagonal=stackalloc int[4];
+        double* sx=stackalloc double[4],sy=stackalloc double[4],sxx=stackalloc double[4],syy=stackalloc double[4],sxy=stackalloc double[4];
+        for(int ai=0;ai<4;ai++){diagonal[ai]=0;sx[ai]=sy[ai]=sxx[ai]=syy[ai]=sxy[ai]=0;}
         int outside=0;BitmapData data=null;
         try
         {
@@ -9894,7 +10075,8 @@ static class ScopeMarkerVision
         {
             data=image.LockBits(new Rectangle(0,0,image.Width,image.Height),ImageLockMode.ReadOnly,PixelFormat.Format24bppRgb);
             byte* pixels=(byte*)data.Scan0;
-            int[] measured=new int[4];
+            int* measured=stackalloc int[4];
+            for(int mi=0;mi<4;mi++)measured[mi]=0;
             bool upperStroke=false;
             for(int k=0;k<4;k++)
             {
@@ -9930,7 +10112,7 @@ static class ScopeMarkerVision
             // Both lower arms and at least one upper arm must be narrow strokes;
             // only one upper arm may be merged into an enemy label.
             if(!upperStroke)return false;
-            Array.Copy(measured,arms,4);
+            for(int mi=0;mi<4;mi++)arms[mi]=measured[mi];
             return true;
         }
         finally {if(data!=null)image.UnlockBits(data);}
@@ -10094,9 +10276,11 @@ static class AimMarkerVision
             int limit=(int)Math.Max(8,maxCenter*scale);
             if(outside>limit || (inside+outside>limit && (inside<8*scale || inside>110*scale)))return false;
             center=inside+outside<=limit?inside+outside:outside;
+            int* measuredRot=stackalloc int[4];
             for(int rotation=0;rotation<taps.Length;rotation++)
             {
-                int[] measured=new int[4];int strong=0;bool pass=true;
+                for(int mi=0;mi<4;mi++)measuredRot[mi]=0;
+                int strong=0;bool pass=true;
                 for(int arm=0;arm<4;arm++)
                 {
                     int[] p=taps[rotation][arm];int at=0,thin=0,run=0,best=0,count=0;
@@ -10108,9 +10292,9 @@ static class AimMarkerVision
                         if(core>=2 && flank<=3){thin++;run++;best=Math.Max(best,run);}else run=0;
                     }
                     if(thin<10 || best<6 || count<Math.Max(24,minimum)){pass=false;break;}
-                    if(best>=10)strong++;measured[arm]=count;
+                    if(best>=10)strong++;measuredRot[arm]=count;
                 }
-                if(pass && strong>=2 && !HasWhiteCross(pixels,data.Stride,w,h)){Array.Copy(measured,arms,4);return true;}
+                if(pass && strong>=2 && !HasWhiteCross(pixels,data.Stride,w,h)){for(int mi=0;mi<4;mi++)arms[mi]=measuredRot[mi];return true;}
             }
             return false;
         }
@@ -10151,7 +10335,8 @@ sealed class CalibrationViewport
                         if(handle!=IntPtr.Zero && GetForegroundWindow()!=handle)return;
                         using(Bitmap shot=new Bitmap(bounds.Width,bounds.Height,PixelFormat.Format24bppRgb))
                         {
-                            using(Graphics g=Graphics.FromImage(shot))g.CopyFromScreen(bounds.Location,Point.Empty,bounds.Size);
+                            bool capturedFrame;
+                            if (!new GdiScreenCapture().TryCapture(bounds, shot, out capturedFrame)) throw new ArgumentException("校准截图失败");
                             Rectangle detected=CalibrationBounds.ContentBounds(shot);
                             lock(gate)if(client==bounds && window==handle && (handle==IntPtr.Zero || GetForegroundWindow()==handle))
                             {

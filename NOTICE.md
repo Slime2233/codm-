@@ -6,7 +6,7 @@
 
 ## 1. Ultralytics YOLO（YOLOv8n / YOLO11s）
 
-- 用途：当前默认模型 `models/crosshair_yolo11s.onnx` 使用 Ultralytics YOLO11s 训练得到（640 输入）；识别页可切换的 `models/crosshair_yolov8n.onnx` 使用 Ultralytics 8.4.251 训练/导出（YOLOv8n，640 输入；v2.5.0 在 c01–c105 全部可用 104 段数据上完成最终重训）。Release 精简包不包含训练数据、检查点、日志与训练脚本；源码仓库的 `训练/` 另保留 YOLO11s 的训练脚本与元数据。
+- 用途：当前默认模型 `models/crosshair_yolo11s.onnx` 使用 Ultralytics YOLO11s 训练得到（640 输入）；识别页可切换的 `models/crosshair_yolov8n.onnx` 使用 Ultralytics 8.4.251 训练/导出（YOLOv8n，640 输入；v2.5.0 在 c01–c105 全部可用 104 段数据上完成最终重训）。本精简包不包含训练数据、检查点、日志与训练脚本。
 - 许可证：AGPL-3.0（商业闭源使用需另行取得 Ultralytics Enterprise License）。
 - 项目地址：<https://github.com/ultralytics/ultralytics>
 - 许可说明：<https://www.ultralytics.com/license>
@@ -30,12 +30,13 @@
 | zlib（`zlibwapi.dll`） | 1.3.x 兼容构建 | zlib License；见 `THIRD_PARTY_LICENSES/zlib-license.txt` |
 | Microsoft Visual C++ 2015–2022 x64 运行库 | 14.52.37025.0 | Microsoft 可分发代码条款；见 `THIRD_PARTY_LICENSES/Microsoft-VC-Runtime.txt` |
 | Fody / Costura.Fody | 6.9.3 / 6.2.0，NuGet | MIT；构建时把托管 DLL 嵌入 exe，Costura 运行时代码已随 exe 分发；声明见 `THIRD_PARTY_LICENSES/Fody-LICENSE.txt`、`THIRD_PARTY_LICENSES/Costura.Fody-LICENSE.txt` |
+| SharpDX / SharpDX.DXGI / SharpDX.Direct3D11 | 4.2.0，NuGet | MIT；用于 DXGI Desktop Duplication 抓屏；完整文本见 `THIRD_PARTY_LICENSES/SharpDX-LICENSE.txt` |
 
 Release 便携包中第三方运行库的完整许可文本位于包内 `THIRD_PARTY_LICENSES/` 目录；CUDA 运行库位于 `runtime\cuda\`，DirectML 运行库位于 `runtime\dml\`。当前两个 YOLO 模型不使用的 cuDNN advanced 与 NVRTC/NVJitLink 组件未随本精简包提供。
 
 ## 4. 训练依赖
 
-Release 精简包不包含训练资料、训练脚本或检查点；源码仓库的 `训练/` 保留了 YOLO11s 的训练、导出与离线评估脚本及元数据。训练/开发资料中的 Python 包（Ultralytics、ONNX、ONNX Runtime、NumPy、OpenCV、PyTorch 等）分别遵循其自身许可证。训练数据与检查点中可能涉及的第三方权利由使用者自行确认。
+本精简包不包含训练资料、训练脚本或检查点；训练/开发资料中的 Python 包（Ultralytics、ONNX、ONNX Runtime、NumPy、OpenCV、PyTorch 等）分别遵循其自身许可证。训练数据与检查点中可能涉及的第三方权利由使用者自行确认。
 
 ## 5. 游戏音效与商标
 
@@ -48,7 +49,7 @@ Release 精简包不包含训练资料、训练脚本或检查点；源码仓库
 
 ## 6. 截图与验收素材
 
-Release 精简包不包含历史截图、验收记录与预览图；源码仓库保留了 v2.1.3 的 `验收报告.md`、`验收记录/` 与 `预览/` 作为历史资料。原始训练视频素材未随仓库或发行包发布。
+本精简包不包含历史截图、验收记录与预览图。原始训练视频素材未随包发布。
 
 ## 7. 无关联声明
 

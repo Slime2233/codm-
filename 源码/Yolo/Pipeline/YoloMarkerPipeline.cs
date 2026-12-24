@@ -58,6 +58,7 @@ namespace CrosshairYolo
         private volatile int _latestGeneration;
         private volatile bool _gateResetPending;
         private volatile bool _lastDetected;
+        private long _lastDetectedTicks;
         private long _sequence;
         private long _lastAcceptedCaptureTicks;
         private int _lastAcceptedGeneration = -1;
@@ -65,6 +66,7 @@ namespace CrosshairYolo
         public int Epoch { get { return _epoch; } }
         public int State { get { return _state; } }
         public bool LastDetected { get { return _lastDetected; } }
+        public long LastDetectionTicks { get { return Interlocked.Read(ref _lastDetectedTicks); } }
         public bool IsReady { get { return _state == StateReady; } }
         public string BackendSummary { get { CrosshairDetector d = _detector; return d != null ? d.BackendSummary : ""; } }
         public string ModelKindName { get { CrosshairDetector d = _detector; return d != null ? d.ModelKindName : ""; } }
@@ -189,6 +191,58 @@ namespace CrosshairYolo
             return published;
         }
 
+        /// <summary>
+        /// Same as PublishFrame but reuses an already-locked capture view, so
+        /// the hot capture buffer is locked once for both fingerprinting/scaling
+        /// and YOLO ROI copy.
+        /// </summary>
+        internal unsafe bool PublishFrame(global::FrameSource source, Rectangle captureOrigin, Rectangle roi, long captureTicks, int generation)
+        {
+            if (_stopRequested || _state != StateReady || source == null) return false;
+            if (roi.Width <= 0 || roi.Height <= 0) return false;
+            if (_cfg.LowUsageMode)
+            {
+                long minInterval = Stopwatch.Frequency / YoloConfig.LowUsageMaxFps;
+                if (generation == _lastAcceptedGeneration &&
+                    captureTicks - _lastAcceptedCaptureTicks < minInterval)
+                    return true;
+            }
+            int bytes = checked(roi.Width * roi.Height * 3);
+            YoloFrameSlot slot = _queue.Acquire(bytes);
+            if (slot == null) return false;
+            try
+            {
+                int sx = roi.X - captureOrigin.X, sy = roi.Y - captureOrigin.Y;
+                if (sx < 0 || sy < 0 || sx + roi.Width > source.Width || sy + roi.Height > source.Height)
+                {
+                    _queue.Release(slot);
+                    return false;
+                }
+                int stride = source.Stride;
+                byte* basePtr = source.Scan0;
+                int rowBytes = roi.Width * 3;
+                for (int y = 0; y < roi.Height; y++)
+                    Marshal.Copy((IntPtr)(basePtr + (long)(sy + y) * stride + sx * 3), slot.Buffer, y * rowBytes, rowBytes);
+                slot.Width = roi.Width;
+                slot.Height = roi.Height;
+                slot.CaptureTicks = captureTicks;
+                slot.Generation = generation;
+                slot.Sequence = Interlocked.Increment(ref _sequence);
+            }
+            catch
+            {
+                _queue.Release(slot);
+                return false;
+            }
+            bool published = _queue.Publish(slot);
+            if (published)
+            {
+                _lastAcceptedCaptureTicks = captureTicks;
+                _lastAcceptedGeneration = generation;
+            }
+            return published;
+        }
+
         private void Worker()
         {
             CrosshairDetector detector = null;
@@ -290,6 +344,7 @@ namespace CrosshairYolo
                         }
                         long inferDoneTicks = Stopwatch.GetTimestamp();
                         _lastDetected = det.Detected;
+                        if (det.Detected) Interlocked.Exchange(ref _lastDetectedTicks, inferDoneTicks);
                         double queueWaitMs = Ms(slot.CaptureTicks, dequeueTicks);
                         double inferMs = Ms(dequeueTicks, inferDoneTicks);
                         _stats.RecordFrame(queueWaitMs, inferMs, det.Detected);

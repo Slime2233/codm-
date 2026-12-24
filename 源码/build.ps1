@@ -46,7 +46,7 @@ $buildLog=Join-Path $PSScriptRoot '构建日志.txt'
 & $dotnet.Source build $project -c Release -p:Platform=x64 -o $outDir --nologo --no-incremental *> $buildLog
 if($LASTEXITCODE -ne 0){
     Get-Content -LiteralPath $buildLog -Tail 60 -ErrorAction SilentlyContinue
-    throw 'dotnet 编译失败（详见 源码\构建日志.txt）'
+    throw 'dotnet 编译失败（详见 开发资料\源码\构建日志.txt）'
 }
 $builtExe=Join-Path $outDir '击杀音效助手.exe'
 if(-not (Test-Path -LiteralPath $builtExe)){throw '编译输出缺少 击杀音效助手.exe'}
@@ -96,7 +96,7 @@ if($remainingRootDlls.Count -gt 0){
 
 $yoloHash=(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Yolo') -Recurse -Filter '*.cs' | Sort-Object FullName | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join ''
 $info=[ordered]@{
-    version='v2.6.4-hud'
+    version='v2.7.0-performance'
     target_framework='net462'
     platform='x64'
     source_sha256=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
@@ -106,7 +106,7 @@ $info=[ordered]@{
     build_sha256=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     copied_files=$copied
     root_dll_count=$remainingRootDlls.Count
-    note='托管 DLL 已由 Costura 嵌入 exe；根目录不再放托管 DLL。保留 击杀音效助手.exe.config 以提供 .NET Framework 绑定重定向。原生 ONNX Runtime 位于 runtime\cuda，DirectML 原生文件位于 runtime\dml。config.ini、models、音效库不覆盖。'
+    note='v2.7.0-performance：自适应抓屏、DXGI Desktop Duplication + GDI CaptureBlt 回退、帧变化跳过、后台日志/GC、音效库监视。托管 DLL（含 SharpDX）已由 Costura 嵌入 exe；根目录不再放托管 DLL。保留 击杀音效助手.exe.config 以提供 .NET Framework 绑定重定向。原生 ONNX Runtime 位于 runtime\cuda，DirectML 原生文件位于 runtime\dml。config.ini、models、音效库不覆盖。'
 }
 $info | ConvertTo-Json | Set-Content -LiteralPath $infoPath -Encoding UTF8
 if(-not (Test-Path -LiteralPath (Join-Path $runtimeDml 'onnxruntime.dll'))){
